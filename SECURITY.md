@@ -10,7 +10,7 @@ Do not commit OAuth client secrets, access or refresh tokens, Google Calendar ID
 
 Malformed or incomplete calendar responses are **unknown**, not an empty schedule. A failed Google refresh must not synthesize a forced OFF state. IoX writing requires explicit enabled rules, an owner-authorized API grant, checked readable binary type-2 targets, trusted compatible cache, safe logging and verified poll cadence. A disabled or removed rule does not force its previous variable OFF.
 
-**Important:** Stopping the plugin, losing Google access, losing IoX authorization, or expiring a license may leave a previously ON variable at `1`. For equipment, implement appropriate independent ISY failsafes and watchdogs. Do not use this beta as a life-safety controller.
+**Important:** Stopping the plugin, losing Google access, losing IoX authorization, trial expiration, or license unavailability may leave a previously ON variable at `1`. For equipment, implement appropriate independent ISY failsafes and watchdogs. Do not use CalendarRules as a life-safety controller.
 
 The native local IoX transport is constrained to the SDK-authorized `127.0.0.1:443` endpoint. Because Universal Devices does not expose a supported accessor for the local self-signed certificate, the native transport uses encrypted loopback HTTPS without independently verifying the listener's certificate identity. This does not defend against a malicious local process impersonating that listener. Do not loosen the loopback address and peer restrictions or use arbitrary HTTPS certificate-validation bypasses.
 

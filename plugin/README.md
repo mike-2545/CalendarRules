@@ -1,12 +1,12 @@
 # CalendarRules native eisy-ui plugin
 
-This directory contains the standalone v0.4.10 eisy-ui plugin implementation. The store archive builder places the tracked contents of `plugin/` at the ZIP root and adds `LICENSE` and its package manifest.
+This directory contains the standalone v0.4.14 eisy-ui plugin implementation. The store archive builder places the tracked contents of `plugin/` at the ZIP root and adds `LICENSE` and its package manifest.
 
 CalendarRules maps selected Google Calendar events by **title or location** into 0/1 values for **existing IoX type-2 state variables**, with signed timing offsets, recurring-event evaluation and overlap reconciliation. The owner decides how their own ISY programs use those variables; this is not an HVAC or access-control application.
 
 The native plugin requests only Google Calendar read-only scopes, receives OAuth data using the protected platform SDK, and requires the owner-authorized IoX API grant and a saved enabled rule to reconcile configured targets. Every write is conditioned on trusted schedule/cache, valid type-2 target checks, INFO-or-higher logging and verified minute-poll cadence. Writes are read back when issued.
 
-An untrusted or incomplete calendar is **not** an empty calendar. A stopped/expired plugin can leave an existing state variable at its last value, including `1`. Build independent safe-off/watchdog behavior for any actual equipment.
+An untrusted or incomplete calendar is **not** an empty calendar. A stopped plugin, expired trial, or unavailable license can leave an existing state variable at its last value, including `1`. Build independent safe-off/watchdog behavior for any actual equipment.
 
 ## Installation and configuration
 

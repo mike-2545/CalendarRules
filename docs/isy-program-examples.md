@@ -87,7 +87,7 @@ The exact action depends on the installed notification integration and the user'
 - Recurring event occurrences, edits, and overlapping windows are evaluated according to the trusted schedule.
 - Offsets can move the effective demand window to a different calendar day.
 - A missing, untrusted, or stale Google schedule is **not** treated as an empty calendar; it does not authorize a guessed OFF value.
-- If CalendarRules stops, OAuth access is revoked, the eisy is offline, or licensing expires, **a previously ON state variable can remain ON**. Use an independently designed ISY watchdog, equipment interlock, or other safe fallback appropriate to the application.
-- Do not operate life-safety equipment based on this Beta plugin.
+- If CalendarRules stops, OAuth access is revoked, the eisy is offline, the trial expires, or the license becomes unavailable, **a previously ON state variable can remain ON**. Use an independently designed ISY watchdog, equipment interlock, or other safe fallback appropriate to the application.
+- Do not operate life-safety equipment based on CalendarRules.
 
 For setup, see [Getting started](getting-started.md), [Configuration reference](configuration-reference.md), and [Troubleshooting](troubleshooting.md).

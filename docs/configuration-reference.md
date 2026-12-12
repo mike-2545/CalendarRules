@@ -85,6 +85,6 @@ The **Allow API Access** switch belongs to eisy-ui and controls the platform's g
 
 The plugin caches event data locally in its private `persist/calendarrules` directory. The cache can contain event titles and locations. A valid cached schedule can support evaluation through some temporary Google outages, within its actual coverage and maximum offline eligibility, but changes made during an outage cannot be known until refresh succeeds.
 
-**Critical:** If CalendarRules stops, its license expires, or authorization is removed, a state variable previously set to `1` may stay `1`. Create independent IoX fail-safe behavior before connecting it to equipment.
+**Critical:** If CalendarRules stops, its trial expires, its license becomes unavailable, or authorization is removed, a state variable previously set to `1` may stay `1`. Create independent IoX fail-safe behavior before connecting it to equipment.
 
 See [Getting started](getting-started.md), [Troubleshooting](troubleshooting.md), and [ISY program examples](isy-program-examples.md).
