@@ -2,7 +2,7 @@
 
 Google Calendar rule automation for Universal Devices eisy / IoX.
 
-> **Beta software.** CalendarRules v0.4.13 is in the native eisy-ui Beta Plugin Store and installed on the Barn test eisy; the newly added configuration help icons are visible. The full scheduling/write and backup acceptance was performed on v0.4.12. A native in-place Reinstall upgrade has been tested on a separate eisy; public OAuth verification, a full restore, and complete device lifecycle testing are not yet finished. Do not connect unvalidated beta rules to safety-critical equipment.
+> **Commercially available — v0.4.14.** CalendarRules is available from the Universal Devices eisy-ui Plugin Store in two Standard options: a free 30-day trial or a $20 perpetual license. The perpetual license is a one-time purchase; no subscription is required. Both options use CalendarRules v0.4.14. Open the Plugin Store on your eisy to install CalendarRules. Commercial availability does not mean that all operational validation is complete; start with a dedicated, unused state variable and review the safety guidance before connecting equipment.
 
 CalendarRules reads selected Google Calendars, matches event **titles or locations**, applies timing offsets, and computes 0/1 values for **existing IoX type-2 state variables**. The ISY owner's programs decide how those variables affect HVAC, lighting, access control, notifications, or other devices.
 
@@ -24,16 +24,16 @@ CalendarRules reads selected Google Calendars, matches event **titles or locatio
 - Google OAuth uses read-only Calendar scopes.
 - CalendarRules never creates a state variable. Owners supply existing type-2 IDs.
 - A stale or untrusted schedule must not be mistaken for an empty calendar.
-- If the plugin stops, loses authorization, or its license expires, the last IoX variable value may remain unchanged, including **1**. Build independent fail-safe programs for equipment.
+- If the plugin stops, loses authorization, the trial expires, or its license becomes unavailable, the last IoX variable value may remain unchanged, including **1**. Build independent fail-safe programs for equipment.
 - Use isolated test variables before connecting the plugin to real automations.
 
-## Current beta acceptance
+## Operational validation and known limitations
 
-On November 15, 2026, Beta 0.4.12 was installed on the Barn eisy via the existing plugin's **Reinstall** control, retaining authorization, saved rules, trusted schedule cache and IoX variable targets 32/33. The IoX node reported **Connected**, actual polling opened the write gate, and type-2 write/readback was verified.
+Historical Beta validation established important behavior without completing every lifecycle and recovery test. On November 15, 2026, v0.4.14 was installed on the Barn eisy; trusted calendar evaluation, an open write gate, and an IoX state write/readback were observed, but the available evidence did not establish first-poll timing. The earlier v0.4.12 test used the existing plugin's **Reinstall** control and retained authorization, saved rules, trusted schedule cache and IoX variable targets 32/33. The IoX node reported **Connected**, actual polling opened the write gate, and type-2 write/readback was verified.
 
 An intentionally invalid start offset (`+120` against a shorter event) produced a specific local-interval warning while accurately reporting that Google refresh succeeded. No state decisions were made until the offset was restored to `-120`, after which trusted evaluation and verified reconciliation resumed. The owner confirmed an eisy-ui system backup succeeded after the update. See [changelog](CHANGELOG.md).
 
-**Still pending:** a complete ON→OFF lifecycle acceptance, full restore and failed-update recovery, long-lived OAuth token behavior and public Google OAuth review. The installer displayed an HTTP 504 timeout warning even though the upgrade installed successfully; the warning remains unresolved.
+**Still pending:** a complete ON→OFF lifecycle acceptance, full restore and failed-update recovery, long-lived OAuth token behavior and public Google OAuth review. The installer displayed an HTTP 504 timeout warning during an earlier upgrade even though installation subsequently completed; the cause remains unresolved. Backup completion does not prove that the private CalendarRules cache was included; [issue #17](https://github.com/mike-2545/CalendarRules/issues/17) remains open. See the [changelog](CHANGELOG.md) for the preserved version-by-version Beta acceptance record.
 
 ## License
 

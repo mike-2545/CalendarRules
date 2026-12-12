@@ -1,4 +1,6 @@
-# Release validation and known limitations
+# Historical v0.4.10 Beta validation and known limitations
+
+> This document preserves the original v0.4.10 Beta validation record. For current availability and installation information, see [Getting started](getting-started.md).
 
 CalendarRules v0.4.10 is a Beta release for Universal Devices eisy / IoX.
 

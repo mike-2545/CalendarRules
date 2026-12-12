@@ -29,7 +29,7 @@ This guide is for the **native eisy-ui plugin**. Start with the plugin's **Overv
 | **Write gate closed** | One or more required safety conditions has not passed | Do not bypass gates; identify the missing condition in notices |
 | **State verified without a change** | IoX already had the desired 0/1 value | Normal idempotent behavior, not a missed command |
 | **Upcoming event missing** | Wrong Calendar ID, title/location field, rule match, event timing, cancellation, or all-day event | Check the event's actual Google **Location** field and the rule; verify Google sync time and timezone |
-| **HTTP 504 during install** | A gateway request timed out, possibly before reporting completed installation | Check **Local Plugins** and installed status before trying anything else; avoid repeated Install/Reinstall clicks. An earlier upgrade showed 504 but installed correctly; the owner's latest 0.4.13 upgrade did not show 504 |
+| **HTTP 504 during install** | A gateway request timed out, possibly before reporting completed installation | Check **Local Plugins** and installed status before trying anything else; avoid repeated Install/Reinstall clicks. An earlier upgrade showed 504 but installed correctly; the owner's v0.4.13 upgrade did not show 504. The earlier cause remains unestablished |
 | **HTTP 500 when creating an eisy-ui backup** | Backup service could not read a plugin persist directory in an earlier platform installation | Confirm installed eisy-ui/IoX/UDX versions, preserve the error log, and seek UD guidance before upgrading. The newer eisy-ui may skip unreadable files while completing a backup; inspect the skipped-file report and verify the private cache is actually included. Follow UD's group-access guidance only after checking group ownership and ACLs |
 
 ### Backup permissions — eisy-ui group access and skipped-file reporting
@@ -59,7 +59,7 @@ Do not assume the plugin will automatically reset variables when:
 
 - Google authorization is revoked;
 - Google access fails and trusted coverage expires;
-- the plugin is stopped/uninstalled or the Beta license expires;
+- the plugin is stopped/uninstalled, the trial expires, or the license becomes unavailable;
 - backup/update/recovery fails.
 
 For equipment integrations, implement **independent safeguards** using normal ISY programming (for example, a separate watchdog or equipment-specific maximum runtime/interlock) rather than relying on an unverified cache or a plugin shutdown callback. [ISY examples](isy-program-examples.md) illustrate demand signals, not a complete fail-safe design.
@@ -68,7 +68,7 @@ For equipment integrations, implement **independent safeguards** using normal IS
 
 Include only sanitized details:
 
-- CalendarRules version and whether installed from the Beta store;
+- CalendarRules version and selected Store option;
 - eisy-ui version, platform and approximate time of failure;
 - relevant **notice text** and error code, with private information removed;
 - whether Google refresh, schedule trust, and target readback succeeded;

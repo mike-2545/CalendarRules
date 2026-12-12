@@ -2,7 +2,7 @@
 
 CalendarRules connects **Google Calendar events to existing IoX type-2 state variables**. It does not create state variables, control equipment, or edit Google Calendar events. Your own ISY programs decide what a variable means.
 
-> **Beta v0.4.13.** The Barn test eisy has been upgraded using the existing plugin's **Reinstall** action and the configuration help icons have been verified. Test with a dedicated, unused state variable; do not begin with life-safety or production equipment. A Barn backup completed on eisy-ui 1.4.11, but UD subsequently clarified that newer releases may **skip unreadable plugin files**; complete cache inclusion is not yet independently verified. Full restore, complete ON/OFF lifecycle and long-term OAuth token tests are still pending.
+> **Commercial availability — v0.4.14.** CalendarRules is available from the Universal Devices eisy-ui Plugin Store as either a free 30-day Standard trial or a $20 Standard perpetual license. The perpetual license is a one-time purchase; no subscription is required. Both options use v0.4.14. Commercial availability does not mean that all operational validation is complete. Test with a dedicated, unused state variable; do not begin with life-safety or production equipment. Full restore, complete ON/OFF lifecycle, private-cache backup inclusion and long-term OAuth token tests are still pending.
 
 ## Before you begin
 
@@ -13,12 +13,17 @@ You need:
 - An **existing IoX type-2 state variable** with a positive numeric ID that is **not used by production programs**.
 - Permission to manage the eisy, its plugins, and (when you are ready to test writes) its IoX API access.
 
-**Read the safety note first:** if Google access fails, the plugin stops, or its license expires, CalendarRules can leave a previously ON state variable at `1`. It intentionally does **not** assume missing schedule data means OFF. Design independent ISY-side fail-safe behavior before using variables for equipment.
+**Read the safety note first:** if Google access fails, the plugin stops, the trial expires, or its license becomes unavailable, CalendarRules can leave a previously ON state variable at `1`. It intentionally does **not** assume missing schedule data means OFF. Design independent ISY-side fail-safe behavior before using variables for equipment.
 
 ## 1. Install from eisy-ui
 
 1. Open the **eisy-ui** interface for the eisy you intend to use.
-2. Find **CalendarRules** in the Plugin Store. The current Beta may require activation; visibility, pricing, and trial availability depend on its store listing.
+2. Find **CalendarRules** in the Plugin Store and select one of the configured Standard options:
+
+   - **Free 30-day trial**
+   - **$20 perpetual license** — one-time purchase; no subscription
+
+   Both options install CalendarRules v0.4.14.
 3. Install the plugin in an available slot. On a first installation, no calendars or enabled rules should yet be configured.
 4. Open **Local Plugins → CalendarRules** and check **Overview**.
 
@@ -97,7 +102,7 @@ See [ISY program examples](isy-program-examples.md) and the [field reference](co
 
 - Save your configuration, refresh the browser, and confirm it persists. Recheck after a deliberate plugin restart only when safe.
 - Before upgrading, create an eisy-ui backup **and inspect any skipped-file list**. UD confirmed newer eisy-ui may complete while skipping unreadable plugin files. The Barn previously encountered HTTP 500 / `EACCES` at the private cache directory, and subsequently completed a backup after upgrading to eisy-ui 1.4.11 / IoX 6.1.2_16 / UDX 5.3.0_4. We have **not yet confirmed archive inclusion of all private cache files**. See [Troubleshooting](troubleshooting.md) and [Issue #17](https://github.com/mike-2545/CalendarRules/issues/17).
-- On our tested eisy-ui installation, the existing plugin's **Reinstall** action fetched the newer Beta version in the same slot, preserving Google authorization, rules, and cache. Verify you have a successful backup first. Do **not** delete the plugin or use the separate publisher **Install** button to attempt an in-place update.
+- On our tested eisy-ui installation, the existing plugin's **Reinstall** action fetched the newer available version in the same slot, preserving Google authorization, rules, and cache. Verify backup contents and any skipped-file report first. Do **not** delete the plugin or use the separate publisher **Install** button to attempt an in-place update.
 
 ## Help and privacy
 
@@ -108,4 +113,4 @@ See [ISY program examples](isy-program-examples.md) and the [field reference](co
 - [Privacy policy](https://calendarrules.org/privacy/)
 - [Report a bug or ask a question](https://github.com/mike-2545/CalendarRules/issues) — omit private calendar titles, tokens, passwords, and sensitive logs.
 
-**Release status (November 15, 2026):** CalendarRules Beta **v0.4.13** is installed on the Barn eisy, with missing configuration help icons now visible. During the prior 0.4.12 live test, Google OAuth/configuration/cache survived an in-place **Reinstall** upgrade; the node reported Connected, schedule evaluation and type-2 write/readback succeeded, an intentionally invalid +120-minute start offset failed closed, and changing back to -120 restored trusted scheduling. A Barn system backup also succeeded. The most recent 0.4.13 upgrade reportedly completed **without** the HTTP 504 warning seen on earlier installations; the cause of those earlier timeouts is not established. A full restore, complete event ON→OFF lifecycle, post-0.4.13 write/readback and backup, token longevity and public OAuth verification remain unverified.
+**Historical Beta validation (November 15, 2026):** v0.4.14 was installed on the Barn eisy and later showed trusted calendar evaluation, an open write gate, and IoX state write/readback verification; the available evidence did not establish that a write occurred on the first scheduler callback. The v0.4.13 test verified the newly added configuration help icons. During the earlier v0.4.12 live test, Google OAuth/configuration/cache survived an in-place **Reinstall** upgrade; the node reported Connected, schedule evaluation and type-2 write/readback succeeded, an intentionally invalid +120-minute start offset failed closed, and changing back to -120 restored trusted scheduling. A Barn system backup completed, but the private cache's inclusion has not been established; [issue #17](https://github.com/mike-2545/CalendarRules/issues/17) remains open. A full restore, complete event ON→OFF lifecycle, missed-poll live recovery, token longevity and public OAuth verification remain unverified. See the [changelog](../CHANGELOG.md) for the preserved version-by-version record.
