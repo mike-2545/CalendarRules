@@ -4,6 +4,8 @@ Google Calendar rule automation for Universal Devices eisy / IoX.
 
 > **Commercially available — v0.4.14.** CalendarRules is available from the Universal Devices eisy-ui Plugin Store in two Standard options: a free 30-day trial or a $20 perpetual license. The perpetual license is a one-time purchase; no subscription is required. Both options use CalendarRules v0.4.14. Open the Plugin Store on your eisy to install CalendarRules. Commercial availability does not mean that all operational validation is complete; start with a dedicated, unused state variable and review the safety guidance before connecting equipment.
 
+> **Maintenance candidate — v0.4.15.** The source tree contains a narrowly scoped, unreleased compatibility update for reviewed `udi_interface` 3.4.9 and 3.4.10 installations. Production remains on v0.4.14 until operator review and isolated eisy acceptance are complete.
+
 CalendarRules reads selected Google Calendars, matches event **titles or locations**, applies timing offsets, and computes 0/1 values for **existing IoX type-2 state variables**. The ISY owner's programs decide how those variables affect HVAC, lighting, access control, notifications, or other devices.
 
 ## Documentation and help

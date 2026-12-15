@@ -21,7 +21,7 @@ def load_launcher(monkeypatch, tmp_path):
 
     source = tmp_path / "udi_interface"
     source.mkdir()
-    (source / "__init__.py").write_text("__version__ = '3.4.9'\n")
+    (source / "__init__.py").write_text("__version__ = '3.4.10'\n")
     (source / "oauth.py").write_bytes(b"synthetic, non-secret test content")
     (source / "isy.py").write_bytes(b"synthetic, non-secret ISY helper")
 
@@ -50,7 +50,7 @@ def load_launcher(monkeypatch, tmp_path):
             events.append("runForever")
 
     fake_udi = SimpleNamespace(
-        __version__="3.4.9",
+        __version__="3.4.10",
         __file__=str(source / "__init__.py"),
         Interface=lambda _args: FakeInterface(),
     )
@@ -113,21 +113,61 @@ def test_probe_marker_symlink_is_rejected(monkeypatch, tmp_path):
     assert launcher._probe_flag_valid(tmp_path) is False
 
 
-def test_interface_source_is_pinned_to_exact_approved_build(monkeypatch, tmp_path):
+@pytest.mark.parametrize("approved_version", ("3.4.9", "3.4.10"))
+def test_interface_source_is_pinned_to_exact_approved_build(
+    monkeypatch, tmp_path, approved_version
+):
     launcher, interface, _ = load_launcher(monkeypatch, tmp_path)
+    interface.__version__ = approved_version
     oauth = Path(interface.__file__).with_name("oauth.py")
     good_blob = launcher._git_blob_id(oauth.read_bytes())
     assert len(good_blob) == 40
-    monkeypatch.setattr(launcher, "APPROVED_OAUTH_SOURCE_BLOB", good_blob)
+    monkeypatch.setitem(
+        launcher.APPROVED_OAUTH_SOURCE_BLOBS, approved_version, good_blob
+    )
     assert launcher._approved_interface() is True
 
-    interface.__version__ = "3.4.8"
+    interface.__version__ = "3.4.11"
     assert launcher._approved_interface() is False
-    interface.__version__ = "3.4.9"
+    interface.__version__ = approved_version
     oauth.write_bytes(b"tampered version")
     assert launcher._approved_interface() is False
     oauth.unlink()
     assert launcher._approved_interface() is False
+
+
+def test_interface_source_symlink_is_rejected(monkeypatch, tmp_path):
+    launcher, interface, _ = load_launcher(monkeypatch, tmp_path)
+    oauth = Path(interface.__file__).with_name("oauth.py")
+    target = oauth.with_name("oauth-real.py")
+    oauth.replace(target)
+    try:
+        oauth.symlink_to(target)
+    except OSError:
+        pytest.skip("symlink creation is not permitted")
+    monkeypatch.setitem(
+        launcher.APPROVED_OAUTH_SOURCE_BLOBS,
+        interface.__version__,
+        launcher._git_blob_id(target.read_bytes()),
+    )
+    assert launcher._approved_interface() is False
+
+
+def test_interface_compatibility_notices_distinguish_version_and_integrity(
+    monkeypatch, tmp_path
+):
+    launcher, interface, _ = load_launcher(monkeypatch, tmp_path)
+    interface.__version__ = "3.4.11"
+    version_notice = launcher._interface_compatibility_notice()
+    assert "version is not approved" in version_notice
+    assert "Google synchronization and schedule evaluation are disabled" in version_notice
+
+    interface.__version__ = "3.4.10"
+    integrity_notice = launcher._interface_compatibility_notice()
+    assert "OAuth source failed its integrity check" in integrity_notice
+    for notice in (version_notice, integrity_notice):
+        assert str(tmp_path) not in notice
+        assert "743b5e" not in notice
 
 
 def test_valid_opt_in_instantiates_only_token_blind_probe(monkeypatch, tmp_path):
@@ -137,9 +177,10 @@ def test_valid_opt_in_instantiates_only_token_blind_probe(monkeypatch, tmp_path)
     flag.chmod(0o600)
 
     oauth = Path(interface.__file__).with_name("oauth.py")
-    monkeypatch.setattr(
-        launcher, "APPROVED_OAUTH_SOURCE_BLOB",
-        launcher._git_blob_id(oauth.read_bytes())
+    monkeypatch.setitem(
+        launcher.APPROVED_OAUTH_SOURCE_BLOBS,
+        interface.__version__,
+        launcher._git_blob_id(oauth.read_bytes()),
     )
 
     launcher.main()
@@ -247,8 +288,9 @@ def test_live_probe_instantiates_sdk_only_with_valid_marker_and_interface(monkey
     assert sdk_calls == []
     assert events[0] == ("controller", None)
 
-    monkeypatch.setattr(
-        launcher, "APPROVED_OAUTH_SOURCE_BLOB",
+    monkeypatch.setitem(
+        launcher.APPROVED_OAUTH_SOURCE_BLOBS,
+        interface.__version__,
         launcher._git_blob_id(oauth.read_bytes()),
     )
     assert launcher._safe_runtime_log_level(instance) is True
@@ -314,7 +356,11 @@ def test_event_preview_requires_exact_udi_source_and_exclusive_marker(monkeypatc
     approved_blob = launcher._git_blob_id(
         Path(interface.__file__).with_name("oauth.py").read_bytes()
     )
-    monkeypatch.setattr(launcher, "APPROVED_OAUTH_SOURCE_BLOB", approved_blob)
+    monkeypatch.setitem(
+        launcher.APPROVED_OAUTH_SOURCE_BLOBS,
+        interface.__version__,
+        approved_blob,
+    )
     launcher.main()
     assert sdk_created == [True]
     controllers = [value for value in events if isinstance(value, tuple) and value[0] == "controller"]
@@ -355,9 +401,9 @@ def test_write_marker_is_additional_owner_only_gate_and_probe_starts_unready(
     event_marker = tmp_path / launcher.EVENT_PREVIEW_MARKER_FILE
     event_marker.write_bytes(launcher.EVENT_PREVIEW_MARKER_CONTENT)
     event_marker.chmod(0o600)
-    monkeypatch.setattr(
-        launcher,
-        "APPROVED_OAUTH_SOURCE_BLOB",
+    monkeypatch.setitem(
+        launcher.APPROVED_OAUTH_SOURCE_BLOBS,
+        interface.__version__,
         launcher._git_blob_id(Path(interface.__file__).with_name("oauth.py").read_bytes()),
     )
     interface.OAuth = lambda _poly: object()
@@ -420,9 +466,9 @@ def test_native_fresh_install_constructs_google_only_preview_after_sdk_approval(
     assert oauth_created == []
 
     oauth = Path(interface.__file__).with_name("oauth.py")
-    monkeypatch.setattr(
-        launcher,
-        "APPROVED_OAUTH_SOURCE_BLOB",
+    monkeypatch.setitem(
+        launcher.APPROVED_OAUTH_SOURCE_BLOBS,
+        interface.__version__,
         launcher._git_blob_id(oauth.read_bytes()),
     )
     launcher.main()
@@ -461,9 +507,9 @@ def test_native_default_does_not_bypass_any_existing_invalid_marker(
 ):
     launcher, interface, events = load_launcher(monkeypatch, tmp_path)
     oauth = Path(interface.__file__).with_name("oauth.py")
-    monkeypatch.setattr(
-        launcher,
-        "APPROVED_OAUTH_SOURCE_BLOB",
+    monkeypatch.setitem(
+        launcher.APPROVED_OAUTH_SOURCE_BLOBS,
+        interface.__version__,
         launcher._git_blob_id(oauth.read_bytes()),
     )
     interface.OAuth = lambda _poly: (_ for _ in ()).throw(
@@ -480,9 +526,9 @@ def test_native_default_does_not_bypass_any_existing_invalid_marker(
 def test_native_default_rejects_symlinked_legacy_marker(monkeypatch, tmp_path):
     launcher, interface, events = load_launcher(monkeypatch, tmp_path)
     oauth = Path(interface.__file__).with_name("oauth.py")
-    monkeypatch.setattr(
-        launcher,
-        "APPROVED_OAUTH_SOURCE_BLOB",
+    monkeypatch.setitem(
+        launcher.APPROVED_OAUTH_SOURCE_BLOBS,
+        interface.__version__,
         launcher._git_blob_id(oauth.read_bytes()),
     )
     interface.OAuth = lambda _poly: (_ for _ in ()).throw(

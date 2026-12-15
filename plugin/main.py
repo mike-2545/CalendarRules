@@ -53,7 +53,13 @@ IOX_WRITE_MARKER_CONTENT = b"CALENDARRULES_IOX_STATE_WRITES_V1\n"
 CACHE_FILE = ".calendar-cache/schedule.calendar-cache.json"
 # Fresh native installs keep their private cache in eisy-ui's backed-up persist tree.
 NATIVE_CACHE_FILE = "persist/calendarrules/schedule.calendar-cache.json"
-APPROVED_OAUTH_SOURCE_BLOB = "743b5e5fc0c2214c17e1d00e00b79d8a22ddd447"
+# Exact Git blobs for udi_interface/oauth.py at UD's reviewed release tags.
+# The file is byte-identical in 3.4.9 and 3.4.10, but each supported version
+# remains an explicit allowlist entry so future releases fail closed.
+APPROVED_OAUTH_SOURCE_BLOBS = {
+    "3.4.9": "743b5e5fc0c2214c17e1d00e00b79d8a22ddd447",
+    "3.4.10": "743b5e5fc0c2214c17e1d00e00b79d8a22ddd447",
+}
 
 
 def _git_blob_id(data: bytes) -> str:
@@ -125,24 +131,56 @@ def _iox_write_flag_valid(plugin_directory: Path) -> bool:
     )
 
 
-def _approved_interface() -> bool:
-    """Read-only exact-release check. Never import an OAuth helper or data."""
+def _interface_approval() -> tuple[bool, str]:
+    """Read-only exact-release check with a bounded, non-sensitive reason."""
 
-    if getattr(udi_interface, "__version__", None) != "3.4.9":
-        return False
+    version = getattr(udi_interface, "__version__", None)
+    if not isinstance(version, str):
+        return False, "unsupported-version"
+    expected_blob = APPROVED_OAUTH_SOURCE_BLOBS.get(version)
+    if expected_blob is None:
+        return False, "unsupported-version"
     origin = getattr(udi_interface, "__file__", None)
     if not isinstance(origin, str):
-        return False
+        return False, "source-integrity"
     try:
-        module_path = Path(origin).resolve(strict=True)
+        unresolved_module_path = Path(origin)
+        if unresolved_module_path.is_symlink():
+            return False, "source-integrity"
+        module_path = unresolved_module_path.resolve(strict=True)
         if module_path.name != "__init__.py":
-            return False
-        return (
-            _git_blob_id(module_path.with_name("oauth.py").read_bytes())
-            == APPROVED_OAUTH_SOURCE_BLOB
-        )
+            return False, "source-integrity"
+        oauth_path = module_path.with_name("oauth.py")
+        if oauth_path.is_symlink():
+            return False, "source-integrity"
+        if _git_blob_id(oauth_path.read_bytes()) != expected_blob:
+            return False, "source-integrity"
+        return True, "approved"
     except (OSError, ValueError):
-        return False
+        return False, "source-integrity"
+
+
+def _approved_interface() -> bool:
+    """Return whether the installed SDK is one explicitly reviewed release."""
+
+    return _interface_approval()[0]
+
+
+def _interface_compatibility_notice() -> str | None:
+    """Return a safe owner-facing explanation when SDK approval fails."""
+
+    approved, reason = _interface_approval()
+    if approved:
+        return None
+    if reason == "unsupported-version":
+        detail = "the installed udi_interface version is not approved by this release"
+    else:
+        detail = "the installed udi_interface OAuth source failed its integrity check"
+    return (
+        f"CalendarRules startup is blocked because {detail}. "
+        "Google synchronization and schedule evaluation are disabled. "
+        "Update or reinstall CalendarRules."
+    )
 
 
 def _build_test_oauth_bridge(plugin_directory: Path):
@@ -323,6 +361,10 @@ def main() -> None:
         else _build_native_readonly_preview(PLUGIN_DIR, polyglot)
     )
     controller_kwargs = {"oauth_bridge": bridge}
+    if bridge is None:
+        compatibility_notice = _interface_compatibility_notice()
+        if compatibility_notice is not None:
+            controller_kwargs["startup_diagnostic"] = compatibility_notice
     # The selected bridge may be the native SDK-loopback preview, not the
     # legacy marker-gated preview. Both present their own optional probe.
     write_gate = getattr(bridge, "write_gate", None)
@@ -332,7 +374,7 @@ def main() -> None:
     if read_only_probe is not None:
         controller_kwargs["iox_read_only_probe"] = read_only_probe
     controller = CalendarController(polyglot, **controller_kwargs)
-    polyglot.start({"version": "0.4.14", "requestId": False})
+    polyglot.start({"version": "0.4.15", "requestId": False})
     polyglot.ready()
     _publish_static_profile(polyglot)
     controller.register_node()

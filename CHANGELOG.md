@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.15 — udi_interface 3.4.10 compatibility (candidate, not released)
+
+- Accept only explicitly reviewed `udi_interface` 3.4.9 and 3.4.10 runtimes, with the verified OAuth Git blob recorded separately for each allowlisted version.
+- Pin new installations to exactly `udi_interface==3.4.10` while retaining verified 3.4.9 runtime compatibility for existing installations and controlled rollback.
+- Keep modified, missing, symlinked and unsupported SDK sources fail-closed in both runtime and non-importing preflight validation.
+- Replace the obsolete offline-milestone notice with a non-sensitive compatibility diagnostic and report calendar activity as unavailable when SDK validation prevents schedule evaluation.
+- Add focused compatibility, first-install, notice, release metadata and deterministic packaging regressions.
+
+**Scope:** SDK compatibility only. No scheduling, IoX variable, OAuth credential, cache-permission or store-setting behavior changes. Issue #17 remains separate. This candidate requires operator review and isolated eisy acceptance before any merge, deployment or publication.
+
 ## Pending — eisy-ui backup permission compatibility (not released)
 
 - UD clarified that backup-eligible plugin files must have group read/write permission (recommended 0770) and that newer eisy-ui backups may skip unreadable files while reporting omissions.

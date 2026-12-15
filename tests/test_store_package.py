@@ -161,7 +161,7 @@ def test_install_hook_contract_is_fail_closed():
     assert "sudo" not in source.casefold()
     assert "curl" not in source.casefold()
     assert "wget" not in source.casefold()
-    assert (ROOT / "plugin" / "requirements.txt").read_text(encoding="utf-8").strip() == "udi_interface==3.4.9"
+    assert (ROOT / "plugin" / "requirements.txt").read_text(encoding="utf-8").strip() == "udi_interface==3.4.10"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX install-hook execution is validated on Ubuntu CI")
@@ -170,7 +170,7 @@ def test_install_hook_passes_only_supported_pip_arguments(tmp_path):
     package.mkdir()
     hook = package / "install.sh"
     hook.write_bytes((ROOT / "plugin" / "install.sh").read_bytes())
-    (package / "requirements.txt").write_text("udi_interface==3.4.9\n", encoding="utf-8")
+    (package / "requirements.txt").write_text("udi_interface==3.4.10\n", encoding="utf-8")
 
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()

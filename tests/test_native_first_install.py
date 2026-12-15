@@ -67,7 +67,7 @@ def test_fresh_store_home_has_no_supervised_activation_or_private_state(
     metadata = json.loads(
         (home / "eisy_google_calendar.iox_plugin.json").read_text(encoding="utf-8")
     )
-    assert metadata["plugin"]["version"] == "0.4.14"
+    assert metadata["plugin"]["version"] == "0.4.15"
     assert metadata["plugin"]["installScript"] == "install.sh"
     assert metadata["plugin"]["executableName"] == "main.py"
     assert metadata["plugin"]["enableOAUTH2"] is True
@@ -109,7 +109,7 @@ sys.path.insert(0, str(home))
 events = []
 
 fake_sdk = ModuleType("udi_interface")
-fake_sdk.__version__ = "3.4.9"
+fake_sdk.__version__ = "3.4.11"
 fake_sdk.LOGGER = logging.getLogger("simulated-udi")
 
 class HostInterface:
@@ -128,7 +128,8 @@ sys.modules["udi_interface"] = fake_sdk
 fake_controller = ModuleType("controller")
 class StubController:
     def __init__(self, poly, **kwargs):
-        assert kwargs == {"oauth_bridge": None}
+        assert kwargs["oauth_bridge"] is None
+        assert "version is not approved" in kwargs["startup_diagnostic"]
         events.append("controller")
     def register_node(self):
         events.append("register_node")
@@ -145,7 +146,7 @@ launcher.main()
 
 assert events == [
     "controller",
-    ("start", {"version": "0.4.14", "requestId": False}),
+    ("start", {"version": "0.4.15", "requestId": False}),
     "ready",
     "updateProfile",
     "register_node",
@@ -154,7 +155,7 @@ assert events == [
 print(json.dumps({
     "plugin_path_derived": True,
     "host_lifecycle_stub_completed": True,
-    "google_event_bridge": "disabled_without_runtime_marker",
+    "google_event_bridge": "disabled_for_unsupported_sdk",
     "iox_writes": "disabled",
 }))
 ''',
@@ -162,7 +163,7 @@ print(json.dumps({
     assert evidence == {
         "plugin_path_derived": True,
         "host_lifecycle_stub_completed": True,
-        "google_event_bridge": "disabled_without_runtime_marker",
+        "google_event_bridge": "disabled_for_unsupported_sdk",
         "iox_writes": "disabled",
     }
 
@@ -223,12 +224,12 @@ home = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(home))
 sdk_root = home.parent / "fake-udi-interface"
 sdk_root.mkdir()
-(sdk_root / "__init__.py").write_text("__version__ = '3.4.9'\n")
+(sdk_root / "__init__.py").write_text("__version__ = '3.4.10'\n")
 (sdk_root / "oauth.py").write_bytes(b"synthetic SDK OAuth code for offline test")
 events = []
 
 sdk = ModuleType("udi_interface")
-sdk.__version__ = "3.4.9"
+sdk.__version__ = "3.4.10"
 sdk.__file__ = str(sdk_root / "__init__.py")
 sdk.LOGGER = logging.getLogger("native-test-sdk")
 sdk.LOGGER.setLevel(logging.INFO)
@@ -287,7 +288,7 @@ controller.CalendarController = FakeController
 sys.modules["controller"] = controller
 
 launcher = importlib.import_module("main")
-launcher.APPROVED_OAUTH_SOURCE_BLOB = launcher._git_blob_id(
+launcher.APPROVED_OAUTH_SOURCE_BLOBS["3.4.10"] = launcher._git_blob_id(
     (sdk_root / "oauth.py").read_bytes()
 )
 assert launcher._any_runtime_mode_marker_present(home) is False
@@ -295,7 +296,7 @@ launcher.main()
 assert events == [
     "OAuth constructed",
     "Google and enabled-rule IoX controller",
-    ("start", {"version": "0.4.14", "requestId": False}),
+    ("start", {"version": "0.4.15", "requestId": False}),
     "ready", "updateProfile", "register_node", "runForever",
 ]
 assert not (home / ".iox-state-writes-enabled").exists()
