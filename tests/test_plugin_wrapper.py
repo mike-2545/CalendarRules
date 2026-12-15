@@ -112,7 +112,7 @@ def test_metadata_requests_owner_approved_iox_access():
     assert plugin["enableOAUTH2"] is True
     assert plugin["enableDiscovery"] is False
     assert plugin["shortPoll"] == 60
-    assert plugin["version"] == "0.4.14"
+    assert plugin["version"] == "0.4.15"
     assert "customParams" not in plugin
     assert "oauthParams" not in plugin
     assert "hardwareConfig" not in plugin
@@ -122,8 +122,8 @@ def test_runtime_and_plugin_metadata_versions_match():
     metadata = json.loads((PLUGIN / "eisy_google_calendar.iox_plugin.json").read_text())
     main_source = (PLUGIN / "main.py").read_text()
 
-    assert metadata["plugin"]["version"] == "0.4.14"
-    assert 'polyglot.start({"version": "0.4.14", "requestId": False})' in main_source
+    assert metadata["plugin"]["version"] == "0.4.15"
+    assert 'polyglot.start({"version": "0.4.15", "requestId": False})' in main_source
     assert metadata["plugin"]["profileVersion"] == "3.0.0"
     assert (PLUGIN / "profile/version.txt").read_text().strip() == "1.2.0"
 
@@ -385,7 +385,7 @@ def test_activity_notice_is_owner_bounded_and_title_opt_in(controller):
     assert probe.typedConfigurationHandler(typed_payload()) is True
     assert "PRIVATE TITLE" not in poly.Notices["calendar_activity"]
     assert "calendar_activity_active" not in poly.Notices
-    assert "awaiting the next trusted" in poly.Notices["calendar_activity"]
+    assert "unavailable" in poly.Notices["calendar_activity"]
 
 
 def test_compact_activity_keys_are_deduplicated_and_obsolete_rows_are_deleted(controller):
@@ -787,8 +787,9 @@ def test_launcher_constructs_controller_before_start(monkeypatch):
 
     fake_poly = FakeInterface()
     fake_udi = SimpleNamespace(Interface=lambda _args: fake_poly)
-    def build_controller(poly, *, oauth_bridge=None):
+    def build_controller(poly, *, oauth_bridge=None, startup_diagnostic=None):
         assert oauth_bridge is None
+        assert "startup is blocked" in startup_diagnostic
         events.append(("controller", poly))
         return SimpleNamespace(
             register_node=lambda: events.append("register_node")
@@ -806,7 +807,7 @@ def test_launcher_constructs_controller_before_start(monkeypatch):
 
     assert events == [
         ("controller", fake_poly),
-        ("start", {"version": "0.4.14", "requestId": False}),
+        ("start", {"version": "0.4.15", "requestId": False}),
         "ready",
         "updateProfile",
         "register_node",
@@ -834,8 +835,9 @@ def test_launcher_continues_read_only_when_profile_publication_fails(monkeypatch
     fake_poly = FakeInterface()
     fake_udi = SimpleNamespace(Interface=lambda _args: fake_poly)
 
-    def build_controller(poly, *, oauth_bridge=None):
+    def build_controller(poly, *, oauth_bridge=None, startup_diagnostic=None):
         assert oauth_bridge is None
+        assert "startup is blocked" in startup_diagnostic
         events.append(("controller", poly))
         return SimpleNamespace(
             register_node=lambda: events.append("register_node")
@@ -908,6 +910,21 @@ def test_default_plugin_does_not_subscribe_to_oauth_or_create_sdk(controller):
     assert "CUSTOMNS" not in topics
     assert "OAUTH" not in topics
     assert controller.google_auth_status == "disabled"
+    assert "runtime safety validation" in controller.poly.Notices["google_auth"]
+
+
+def test_startup_compatibility_diagnostic_is_displayed_without_sensitive_details(
+    controller,
+):
+    diagnostic = (
+        "CalendarRules startup is blocked because the installed udi_interface "
+        "version is not approved by this release. Google synchronization and "
+        "schedule evaluation are disabled. Update or reinstall CalendarRules."
+    )
+    probe = type(controller)(FakePolyglot(), startup_diagnostic=diagnostic)
+    assert probe.poly.Notices["google_auth"] == diagnostic
+    assert "token" not in diagnostic.casefold()
+    assert "path" not in diagnostic.casefold()
 
 
 def test_explicit_injected_bridge_forwards_only_sdk_events(controller):

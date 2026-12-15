@@ -78,7 +78,7 @@ def test_install_script_is_service_account_scoped_and_location_independent():
 
 
 def test_requirements_enforce_eisy_ui_routing_interface():
-    assert (PLUGIN / "requirements.txt").read_text().strip() == "udi_interface==3.4.9"
+    assert (PLUGIN / "requirements.txt").read_text().strip() == "udi_interface==3.4.10"
     metadata = json.loads((PLUGIN / "eisy_google_calendar.iox_plugin.json").read_text())
     assert metadata["plugin"]["requirements"] == []
     assert metadata["plugin"]["enableOAUTH2"] is True

@@ -95,6 +95,7 @@ class CalendarController(udi_interface.Node):
         poll_clock: Any = monotonic,
         write_gate: Any = None,
         iox_read_only_probe: Any = None,
+        startup_diagnostic: str | None = None,
     ) -> None:
         super().__init__(polyglot, controller, address, name)
         self.poly = polyglot
@@ -105,6 +106,7 @@ class CalendarController(udi_interface.Node):
         # Optional OAuth/calendar behavior is supplied only by main.py after
         # its exclusive, owner-protected runtime marker and SDK checks pass.
         self.oauth_bridge = oauth_bridge
+        self.startup_diagnostic = startup_diagnostic
         self.write_gate = write_gate
         self.iox_read_only_probe = iox_read_only_probe
         self._discovery_attempted = False
@@ -168,7 +170,10 @@ class CalendarController(udi_interface.Node):
                 self.poly.subscribe(self.poly.POLL, self._discovery_poll_handler)
         self._notice(
             "google_auth",
-            "Google authorization is disabled in this offline milestone."
+            (
+                self.startup_diagnostic
+                or "Google integration is unavailable because runtime safety validation did not pass."
+            )
             if self.oauth_bridge is None
             else "Google authorization event bridge is inactive until publisher setup.",
         )
@@ -199,7 +204,7 @@ class CalendarController(udi_interface.Node):
         if not force and self._requested_status_values.get(driver) == value:
             return True
         try:
-            # SDK 3.4.9 queues this asynchronously.  A normal return confirms
+            # The approved SDK queues this asynchronously. A normal return confirms
             # only a local request, never delivery to eisy-ui or IoX.
             self.setDriver(driver, value, report=True, force=force)
         except Exception:
@@ -982,7 +987,10 @@ class CalendarController(udi_interface.Node):
         # Remove any title-bearing prior notice synchronously. The next
         # trusted worker result will repopulate it under the new privacy and
         # schedule settings.
-        self._publish_activity_awaiting()
+        if self.oauth_bridge is None:
+            self._publish_activity_unavailable()
+        else:
+            self._publish_activity_awaiting()
         if self.schedule_engine is not None:
             self.schedule_engine.reconfigure(candidate.calendar, candidate.policy)
         self.poly.Notices.delete("calendar_config")

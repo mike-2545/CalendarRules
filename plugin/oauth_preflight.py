@@ -14,10 +14,13 @@ import hashlib
 import importlib.util
 from pathlib import Path
 
-APPROVED_VERSION = "3.4.9"
-# Exact Git blob for udi_interface/oauth.py at UD's version_3.4.9 tag.
-# https://github.com/UniversalDevicesInc/udi_python_interface/tree/version_3.4.9
-APPROVED_OAUTH_BLOB = "743b5e5fc0c2214c17e1d00e00b79d8a22ddd447"
+# Exact Git blobs for udi_interface/oauth.py at UD's reviewed release tags.
+# The file is byte-identical in 3.4.9 and 3.4.10, but explicit entries ensure
+# that no unreviewed future version is accepted merely because the file matches.
+APPROVED_OAUTH_BLOBS = {
+    "3.4.9": "743b5e5fc0c2214c17e1d00e00b79d8a22ddd447",
+    "3.4.10": "743b5e5fc0c2214c17e1d00e00b79d8a22ddd447",
+}
 
 
 def git_blob_sha(data: bytes) -> str:
@@ -45,19 +48,24 @@ def package_version(init_data: bytes) -> str | None:
 def inspect_interface(init_path: Path) -> tuple[bool, str, str]:
     """Return verified, version and reason; do not disclose provider data."""
     try:
+        if init_path.is_symlink():
+            return False, "unknown", "interface source must not be a symlink"
         init_path = init_path.resolve(strict=True)
         if init_path.name != "__init__.py":
             return False, "unknown", "module origin is not an __init__.py file"
         oauth_path = init_path.with_name("oauth.py")
+        if oauth_path.is_symlink():
+            return False, "unknown", "OAuth source must not be a symlink"
         version = package_version(init_path.read_bytes()) or "unknown"
         blob = git_blob_sha(oauth_path.read_bytes())
     except (OSError, ValueError):
         return False, "unknown", "interface source files could not be inspected"
-    if version != APPROVED_VERSION:
-        return False, version, "interface version is not the approved 3.4.9 build"
-    if blob != APPROVED_OAUTH_BLOB:
-        return False, version, "OAuth source does not match UD's tagged 3.4.9 release"
-    return True, version, "approved 3.4.9 OAuth source matches"
+    expected_blob = APPROVED_OAUTH_BLOBS.get(version)
+    if expected_blob is None:
+        return False, version, "interface version is not explicitly approved"
+    if blob != expected_blob:
+        return False, version, "OAuth source does not match the approved UD release"
+    return True, version, f"approved {version} OAuth source matches"
 
 
 def main() -> int:
