@@ -3,6 +3,7 @@ import os
 import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import eisy_google_calendar.snapshot_store as snapshot_store_module
@@ -368,23 +369,96 @@ def test_group_managed_path_must_be_directly_under_approved_root(tmp_path):
         )
 
 
-def test_freebsd_acl_check_requires_trivial_acl(monkeypatch):
-    class Completed:
-        returncode = 0
-        stdout = b""
+class _FakeCFunction:
+    def __init__(self, callback):
+        self.callback = callback
+        self.argtypes = None
+        self.restype = None
 
+    def __call__(self, *args):
+        return self.callback(*args)
+
+
+class _FakeAclLibc:
+    def __init__(self, *, acl=1234, status=0, trivial=1, free_status=0):
+        self.acl_get_fd_np = _FakeCFunction(lambda _descriptor, _acl_type: acl)
+
+        def check(_acl, output):
+            output._obj.value = trivial
+            return status
+
+        self.acl_is_trivial_np = _FakeCFunction(check)
+        self.acl_free = _FakeCFunction(lambda _acl: free_status)
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ({}, True),
+        ({"acl": None}, False),
+        ({"status": -1}, False),
+        ({"trivial": 0}, False),
+        ({"free_status": -1}, False),
+    ],
+)
+def test_freebsd_native_acl_check_fails_closed(monkeypatch, settings, expected):
     monkeypatch.setattr(snapshot_store_module.sys, "platform", "freebsd14")
-    monkeypatch.setattr(Path, "is_file", lambda _path: True)
-    monkeypatch.setattr(snapshot_store_module.os, "access", lambda *_args: True)
     monkeypatch.setattr(
-        snapshot_store_module.subprocess,
-        "run",
-        lambda *_args, **_kwargs: Completed(),
+        snapshot_store_module.ctypes,
+        "CDLL",
+        lambda *_args, **_kwargs: _FakeAclLibc(**settings),
     )
-    assert snapshot_store_module._freebsd_acl_is_trivial(Path("/safe/cache"))
 
-    Completed.stdout = b"user:unexpected:rwx\n"
-    assert not snapshot_store_module._freebsd_acl_is_trivial(Path("/safe/cache"))
+    assert snapshot_store_module._freebsd_acl_fd_is_trivial(17) is expected
+
+
+def test_ryehill_mode_acl_uses_native_triviality_not_empty_getfacl_output(
+    tmp_path, monkeypatch
+):
+    ryehill_file_acl = """\
+owner@:rw-p--aARWcCos:-------:allow
+group@:rw-p--a-R-c--s:-------:allow
+everyone@:------a-R-c--s:-------:allow
+"""
+    ryehill_directory_acl = """\
+owner@:rwxp--aARWcCos:-------:allow
+group@:rwxp--a-R-c--s:-------:allow
+everyone@:------a-R-c--s:-------:allow
+"""
+    assert ryehill_file_acl.strip()
+    assert ryehill_directory_acl.strip()
+    assert {line.split(":", 1)[0] for line in ryehill_file_acl.splitlines()} == {
+        "owner@",
+        "group@",
+        "everyone@",
+    }
+    assert {line.split(":", 1)[0] for line in ryehill_directory_acl.splitlines()} == {
+        "owner@",
+        "group@",
+        "everyone@",
+    }
+
+    path = tmp_path / "cache"
+    path.write_bytes(b"safe")
+    monkeypatch.setattr(snapshot_store_module.sys, "platform", "freebsd14")
+    monkeypatch.setattr(
+        snapshot_store_module,
+        "_freebsd_acl_fd_is_trivial",
+        lambda _descriptor: True,
+    )
+    assert snapshot_store_module._freebsd_acl_is_trivial(path)
+
+
+def test_freebsd_acl_validation_no_longer_invokes_unsupported_getfacl_options():
+    source = Path(snapshot_store_module.__file__).read_text(encoding="utf-8")
+    assert "getfacl" not in source
+    assert '"-s"' not in source
+
+
+def test_group_policy_has_no_membership_or_group_reassignment_operations():
+    source = Path(snapshot_store_module.__file__).read_text(encoding="utf-8")
+    assert "_service_groups" not in source
+    assert "fchown" not in source
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission enforcement")
@@ -427,19 +501,131 @@ def test_group_managed_save_migrates_legacy_pair_atomically(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX group enforcement")
-def test_group_managed_root_requires_service_group_membership(tmp_path, monkeypatch):
+def test_group_managed_root_does_not_require_service_group_membership(
+    tmp_path, monkeypatch
+):
     persist = tmp_path / "persist"
     persist.mkdir()
-    persist.chmod(0o770)
-    monkeypatch.setattr(snapshot_store_module, "_service_groups", lambda: set())
     store = FileSnapshotStorage(
         persist / "calendarrules" / "schedule.calendar-cache.json",
         group_managed_root=persist,
     )
+    metadata = SimpleNamespace(st_gid=349)
+    monkeypatch.setattr(store, "_metadata", lambda *_args, **_kwargs: metadata)
+
+    assert store._managed_gid() == 349
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX inherited group enforcement")
+def test_inherited_wrong_gid_preserves_existing_cache(tmp_path, monkeypatch):
+    persist = tmp_path / "persist"
+    persist.mkdir()
+    persist.chmod(0o770)
+    cache = persist / "calendarrules" / "schedule.calendar-cache.json"
+    original_store = FileSnapshotStorage(cache, group_managed_root=persist)
+    original_store.save(trusted_snapshot())
+    original = cache.read_bytes()
+    store = FileSnapshotStorage(cache, group_managed_root=persist)
+    actual_gid = persist.stat().st_gid
+    monkeypatch.setattr(
+        store,
+        "_validate_directory",
+        lambda **_kwargs: (actual_gid + 1, persist.stat()),
+    )
+
+    with pytest.raises(SnapshotCacheError, match="could not be written"):
+        store.save(trusted_snapshot())
+    assert cache.read_bytes() == original
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX inherited group enforcement")
+def test_group_managed_save_never_reassigns_group(tmp_path, monkeypatch):
+    persist = tmp_path / "persist"
+    persist.mkdir()
+    persist.chmod(0o770)
+    cache = persist / "calendarrules" / "schedule.calendar-cache.json"
+    monkeypatch.setattr(
+        snapshot_store_module.os,
+        "fchown",
+        lambda *_args: pytest.fail("fchown must not be called"),
+        raising=False,
+    )
+    store = FileSnapshotStorage(cache, group_managed_root=persist)
+
+    store.save(trusted_snapshot())
+    assert store.load() is not None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX ACL enforcement")
+def test_temporary_acl_is_checked_after_create_and_after_fsync(tmp_path):
+    persist = tmp_path / "persist"
+    persist.mkdir()
+    if os.name != "nt":
+        persist.chmod(0o770)
+    cache = persist / "calendarrules" / "schedule.calendar-cache.json"
+    calls = []
+    store = FileSnapshotStorage(
+        cache,
+        group_managed_root=persist,
+        acl_checker=lambda path: calls.append(path) or True,
+    )
+
+    store.save(trusted_snapshot())
+
+    temporary_calls = [path for path in calls if path.name.endswith(".tmp")]
+    assert len(temporary_calls) == 2
+    assert temporary_calls[0] == temporary_calls[1]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX ACL enforcement")
+def test_second_temporary_acl_failure_preserves_existing_cache(tmp_path):
+    persist = tmp_path / "persist"
+    persist.mkdir()
+    if os.name != "nt":
+        persist.chmod(0o770)
+    cache = persist / "calendarrules" / "schedule.calendar-cache.json"
+    original_store = FileSnapshotStorage(cache, group_managed_root=persist)
+    original_store.save(trusted_snapshot())
+    original = cache.read_bytes()
+    temporary_checks = 0
+
+    def checker(path):
+        nonlocal temporary_checks
+        if path.name.endswith(".tmp"):
+            temporary_checks += 1
+            return temporary_checks == 1
+        return True
+
+    guarded = FileSnapshotStorage(
+        cache,
+        group_managed_root=persist,
+        acl_checker=checker,
+    )
 
     with pytest.raises(SnapshotCacheError, match="could not be written") as captured:
+        guarded.save(trusted_snapshot())
+    assert "ACL is not approved" in str(captured.value.__cause__)
+    assert cache.read_bytes() == original
+
+
+def test_post_replacement_validation_failure_is_reported_accurately(
+    tmp_path, monkeypatch
+):
+    cache = tmp_path / "private" / "schedule.calendar-cache.json"
+    store = FileSnapshotStorage(cache)
+    monkeypatch.setattr(
+        store,
+        "_file_metadata",
+        lambda **_kwargs: (_ for _ in ()).throw(
+            SnapshotCacheError("synthetic post-replacement failure")
+        ),
+    )
+
+    with pytest.raises(
+        SnapshotCacheError,
+        match="post-replacement validation failed",
+    ):
         store.save(trusted_snapshot())
-    assert "group membership" in str(captured.value.__cause__)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX symlink enforcement")

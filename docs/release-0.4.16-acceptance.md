@@ -11,13 +11,19 @@ It does not change calendar matching, scheduling, IoX variable safety, OAuth cre
 ## Review contract
 
 - Accept only coherent `0700/0600` or `0770/0660` cache directory/file policies.
-- For group-private native persistence, derive the authorized GID from the platform-created `persist` directory and require service-account membership.
+- For group-private native persistence, derive the authorized GID from the validated platform-created `persist` directory, require native inheritance on every temporary file and never use `chown` or `fchown`.
 - Reject wrong owners, wrong groups, world access, mixed policies, unsafe types, symlinks, paths outside the managed root and nontrivial FreeBSD ACLs.
 - Preserve checksum validation, atomic replacement, fsync and post-write metadata validation.
 - Keep Google refresh time, in-memory schedule trust and persistent-cache health independent.
 - Record a persistent-save timestamp only after the replacement is verified.
 - Never expose paths, raw exceptions, OAuth data, provider IDs or private event content in health notices or logs.
 - Keep the optional event-inspection command read-only, in-memory-only, bounded and independent of persistence and scheduling; titles remain governed by the existing privacy opt-in.
+
+## Native FreeBSD probe record
+
+On December 16, 2026, a single disposable file was created on Ryehill under the live slot 8 service credentials (UID 1020, GID/groups 1002). The validated platform persist GID was derived dynamically as 349. The file inherited UID 1020 and GID 349 with mode `0660`; it remained a regular file with a native-trivial NFSv4 ACL both immediately after creation and after `fchmod`/`fsync`. The existing cache was unchanged and both probe attempts reported successful cleanup.
+
+FreeBSD 14.5 exposes ACL triviality through `acl_get_fd_np(..., ACL_TYPE_NFS4)` and `acl_is_trivial_np()`. CalendarRules uses that native result rather than interpreting nonempty `getfacl` output; the standard mode-derived owner/group/everyone entries are not treated as expanded calendar-content access.
 
 ## Required isolated acceptance
 

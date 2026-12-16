@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import hmac
 import json
 import os
 import stat
-import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +26,7 @@ OWNER_DIRECTORY_MODE = 0o700
 OWNER_FILE_MODE = 0o600
 GROUP_DIRECTORY_MODE = 0o770
 GROUP_FILE_MODE = 0o660
+FREEBSD_ACL_TYPE_NFS4 = 0x00000004
 
 
 class SnapshotCacheError(Exception):
@@ -40,40 +41,71 @@ class SnapshotStorage(Protocol):
     def save(self, snapshot: CalendarSnapshot) -> None: ...
 
 
-def _freebsd_acl_is_trivial(path: Path) -> bool:
-    """Return whether FreeBSD reports no ACL beyond the mode-derived entries."""
+def _freebsd_acl_fd_is_trivial(descriptor: int) -> bool:
+    """Use FreeBSD libc to recognize only a mode-equivalent NFSv4 ACL."""
 
     if not sys.platform.startswith("freebsd"):
         return True
-    executable = next(
-        (
-            candidate
-            for candidate in (Path("/bin/getfacl"), Path("/usr/bin/getfacl"))
-            if candidate.is_file() and os.access(candidate, os.X_OK)
-        ),
-        None,
-    )
-    if executable is None:
-        return False
+    acl = None
+    free_status = -1
     try:
-        completed = subprocess.run(
-            (str(executable), "-q", "-s", str(path)),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            check=False,
-            timeout=2,
-        )
-    except (OSError, subprocess.SubprocessError):
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.acl_get_fd_np.argtypes = [ctypes.c_int, ctypes.c_int]
+        libc.acl_get_fd_np.restype = ctypes.c_void_p
+        libc.acl_is_trivial_np.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_int),
+        ]
+        libc.acl_is_trivial_np.restype = ctypes.c_int
+        libc.acl_free.argtypes = [ctypes.c_void_p]
+        libc.acl_free.restype = ctypes.c_int
+        acl = libc.acl_get_fd_np(descriptor, FREEBSD_ACL_TYPE_NFS4)
+        if not acl:
+            return False
+        trivial = ctypes.c_int(0)
+        status = libc.acl_is_trivial_np(acl, ctypes.byref(trivial))
+        result = status == 0 and trivial.value == 1
+    except (AttributeError, OSError, TypeError, ValueError):
         return False
-    return completed.returncode == 0 and not completed.stdout.strip()
+    finally:
+        if acl:
+            try:
+                free_status = libc.acl_free(acl)
+            except (AttributeError, OSError, TypeError, ValueError):
+                free_status = -1
+    return result and free_status == 0
 
 
-def _service_groups() -> set[int]:
-    groups = set(os.getgroups()) if hasattr(os, "getgroups") else set()
-    if hasattr(os, "getegid"):
-        groups.add(os.getegid())
-    return groups
+def _freebsd_acl_is_trivial(path: Path) -> bool:
+    """Validate the native ACL through a no-follow descriptor."""
+
+    if not sys.platform.startswith("freebsd"):
+        return True
+    descriptor = None
+    result = False
+    try:
+        before = path.lstat()
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+        )
+        if stat.S_ISDIR(before.st_mode):
+            flags |= getattr(os, "O_DIRECTORY", 0)
+        descriptor = os.open(path, flags)
+        opened = os.fstat(descriptor)
+        if (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
+            return False
+        result = _freebsd_acl_fd_is_trivial(descriptor)
+    except OSError:
+        return False
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                result = False
+    return result
 
 
 def _utc_text(value: Any, path: str) -> str:
@@ -356,8 +388,6 @@ class FileSnapshotStorage:
         )
         if os.name == "nt":
             return None
-        if os.name != "nt" and metadata.st_gid not in _service_groups():
-            raise SnapshotCacheError("snapshot cache group membership is not approved")
         return metadata.st_gid
 
     def _validate_directory(self, *, migrate: bool = False):
@@ -400,6 +430,32 @@ class FileSnapshotStorage:
             authorized_gid=authorized_gid,
         )
 
+    def _descriptor_metadata(
+        self,
+        descriptor: int,
+        path: Path,
+        *,
+        allowed_modes: set[int],
+        authorized_gid: int | None,
+    ):
+        """Bind path validation to the already-open temporary file."""
+
+        try:
+            opened = os.fstat(descriptor)
+        except OSError as exc:
+            raise SnapshotCacheError("snapshot cache metadata could not be read") from exc
+        if not stat.S_ISREG(opened.st_mode):
+            raise SnapshotCacheError("snapshot cache path type is unsafe")
+        metadata = self._metadata(
+            path,
+            directory=False,
+            allowed_modes=allowed_modes,
+            authorized_gid=authorized_gid,
+        )
+        if (opened.st_dev, opened.st_ino) != (metadata.st_dev, metadata.st_ino):
+            raise SnapshotCacheError("snapshot cache path identity changed")
+        return opened
+
     @staticmethod
     def _timestamp(metadata) -> datetime:
         return datetime.fromtimestamp(metadata.st_mtime, tz=timezone.utc)
@@ -438,6 +494,8 @@ class FileSnapshotStorage:
     def save(self, snapshot: CalendarSnapshot) -> None:
         encoded = encode_snapshot(snapshot)
         temporary_path = None
+        descriptor = None
+        replaced = False
         try:
             authorized_gid, _directory_metadata = self._validate_directory(migrate=True)
             descriptor, temporary_name = tempfile.mkstemp(
@@ -446,8 +504,12 @@ class FileSnapshotStorage:
                 suffix=".tmp",
             )
             temporary_path = Path(temporary_name)
-            if authorized_gid is not None and hasattr(os, "fchown"):
-                os.fchown(descriptor, -1, authorized_gid)
+            self._descriptor_metadata(
+                descriptor,
+                temporary_path,
+                allowed_modes={OWNER_FILE_MODE},
+                authorized_gid=authorized_gid,
+            )
             target_mode = (
                 GROUP_FILE_MODE if authorized_gid is not None else OWNER_FILE_MODE
             )
@@ -455,18 +517,21 @@ class FileSnapshotStorage:
                 os.fchmod(descriptor, target_mode)
             else:
                 os.chmod(temporary_path, target_mode)
-            with os.fdopen(descriptor, "wb") as stream:
+            with os.fdopen(descriptor, "wb", closefd=False) as stream:
                 stream.write(encoded)
                 stream.flush()
                 os.fsync(stream.fileno())
-            self._metadata(
+            self._descriptor_metadata(
+                descriptor,
                 temporary_path,
-                directory=False,
                 allowed_modes={target_mode},
                 authorized_gid=authorized_gid,
             )
+            os.close(descriptor)
+            descriptor = None
             os.replace(temporary_path, self.path)
             temporary_path = None
+            replaced = True
             metadata = self._file_metadata(authorized_gid=authorized_gid)
             if os.name != "nt":
                 directory_descriptor = os.open(
@@ -481,8 +546,18 @@ class FileSnapshotStorage:
                     os.close(directory_descriptor)
             self.last_verified_save_at = self._timestamp(metadata)
         except (OSError, SnapshotCacheError) as exc:
-            raise SnapshotCacheError("snapshot cache could not be written") from exc
+            message = (
+                "snapshot cache post-replacement validation failed"
+                if replaced
+                else "snapshot cache could not be written"
+            )
+            raise SnapshotCacheError(message) from exc
         finally:
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
             if temporary_path is not None:
                 try:
                     temporary_path.unlink(missing_ok=True)

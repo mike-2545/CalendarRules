@@ -2,8 +2,8 @@
 
 ## 0.4.16 — platform-compatible cache persistence (candidate, not released)
 
-- Accept only the legacy owner-private `0700/0600` cache policy or UD's platform-managed group-private `0770/0660` policy, with strict owner, authorized-group, membership, file-type, symlink, path and FreeBSD ACL validation.
-- Preserve atomic cache replacement while applying and revalidating the authorized group and exact group-private modes.
+- Accept only the legacy owner-private `0700/0600` cache policy or UD's platform-managed group-private `0770/0660` policy, with strict owner, inherited authorized-GID, file-type, symlink, path and native FreeBSD ACL validation.
+- Preserve atomic cache replacement while revalidating the natively inherited authorized group and exact group-private modes, without `chown` or `fchown`.
 - Report Google synchronization, in-memory schedule trust and persistent-cache health independently, including the last verified persistent save time.
 - Surface a sanitized warning when a refresh succeeds in memory but persistent storage fails.
 - Add a separately reviewable, bounded in-memory event diagnostic command that never fetches, writes, or exposes provider/calendar identifiers; titles remain opt-in.
