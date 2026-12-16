@@ -124,8 +124,8 @@ def test_runtime_and_plugin_metadata_versions_match():
 
     assert metadata["plugin"]["version"] == "0.4.16"
     assert 'polyglot.start({"version": "0.4.16", "requestId": False})' in main_source
-    assert metadata["plugin"]["profileVersion"] == "3.0.0"
-    assert (PLUGIN / "profile/version.txt").read_text().strip() == "1.2.0"
+    assert metadata["plugin"]["profileVersion"] == "3.1.0"
+    assert (PLUGIN / "profile/version.txt").read_text().strip() == "1.3.0"
 
 
 def test_metadata_is_controller_only_with_refresh_command_and_no_children():
@@ -137,7 +137,10 @@ def test_metadata_is_controller_only_with_refresh_command_and_no_children():
         {"id": "ST", "editor": "bool", "name": "Online"}
     ]
     assert nodedef["commands"] == {
-        "accepts": [{"id": "REFRESH", "name": "Refresh Now"}],
+        "accepts": [
+            {"id": "REFRESH", "name": "Refresh Now"},
+            {"id": "EVENTS", "name": "Inspect Cached Events"},
+        ],
         "sends": [],
     }
 
@@ -1190,7 +1193,10 @@ def test_refresh_now_uses_supported_controller_command_and_sanitized_status(
     poly = FakePolyglot()
     bridge = RefreshBridge()
     probe = type(controller)(poly, oauth_bridge=bridge)
-    assert probe.commands == {"REFRESH": type(probe).refresh_now}
+    assert probe.commands == {
+        "REFRESH": type(probe).refresh_now,
+        "EVENTS": type(probe).inspect_events,
+    }
     assert probe.typedConfigurationHandler(typed_payload())
     probe._config_done()
     probe._start_event()
@@ -1272,6 +1278,62 @@ def test_native_status_drivers_follow_the_asynchronous_refresh_lifecycle(control
     assert probe.getDriver("GV3") == 2
     assert ("GV0", 2, True, False) in probe.driver_updates
     assert all(type(update[1]) is int for update in probe.driver_updates)
+
+
+def test_event_diagnostics_are_bounded_local_and_provider_id_free(controller):
+    class DiagnosticBridge:
+        def event_diagnostics(self, _configuration):
+            return SimpleNamespace(
+                status="available",
+                event_count=2,
+                fetched_at=datetime(2026, 12, 16, 18, 0, tzinfo=timezone.utc),
+                truncated=False,
+                events=(
+                    SimpleNamespace(
+                        calendar_source="Calendar 2",
+                        start=datetime(2026, 12, 17, 5, 0, tzinfo=timezone.utc),
+                        end=datetime(2026, 12, 17, 6, 0, tzinfo=timezone.utc),
+                        all_day=False,
+                        cancelled=False,
+                        duplicate_count=2,
+                        title=None,
+                    ),
+                ),
+            )
+
+    poly = FakePolyglot()
+    probe = type(controller)(poly, oauth_bridge=DiagnosticBridge())
+    assert probe.typedConfigurationHandler(typed_payload(show_event_titles="false"))
+
+    assert probe.inspect_events({"cmd": "EVENTS"}) is True
+    notices = str(poly.Notices)
+    assert "Current trusted memory contains 2 events" in notices
+    assert "Calendar 2" in notices
+    assert "duplicate group of 2" in notices
+    assert "PRIVATE" not in notices
+    assert "provider" not in notices.lower()
+
+
+def test_event_diagnostics_reject_unvalidated_bridge_output(controller):
+    class DiagnosticBridge:
+        def event_diagnostics(self, _configuration):
+            return SimpleNamespace(
+                status="available",
+                event_count=1,
+                fetched_at=datetime.now(timezone.utc),
+                truncated=False,
+                events=(SimpleNamespace(calendar_source="PRIVATE-CALENDAR"),),
+            )
+
+    poly = FakePolyglot()
+    probe = type(controller)(poly, oauth_bridge=DiagnosticBridge())
+    assert probe.typedConfigurationHandler(typed_payload())
+
+    assert probe.inspect_events() is False
+    assert poly.Notices["calendar_event_diagnostics"] == (
+        "In-memory event diagnostics could not be validated."
+    )
+    assert "PRIVATE-CALENDAR" not in str(poly.Notices)
 
 
 def test_persistence_health_is_reported_separately_from_google_and_memory(controller):

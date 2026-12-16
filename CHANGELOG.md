@@ -6,6 +6,7 @@
 - Preserve atomic cache replacement while applying and revalidating the authorized group and exact group-private modes.
 - Report Google synchronization, in-memory schedule trust and persistent-cache health independently, including the last verified persistent save time.
 - Surface a sanitized warning when a refresh succeeds in memory but persistent storage fails.
+- Add a separately reviewable, bounded in-memory event diagnostic command that never fetches, writes, or exposes provider/calendar identifiers; titles remain opt-in.
 - Keep the reviewed `udi_interface==3.4.10` installation pin and exact 3.4.9/3.4.10 runtime OAuth-source allowlist unchanged.
 
 **Scope:** Issue #17 cache persistence and operator health reporting. No scheduling, IoX variable, OAuth credential or public-store behavior changes. Final acceptance requires evidence that an eisy-ui backup actually contains the CalendarRules cache and reports no skipped CalendarRules paths.

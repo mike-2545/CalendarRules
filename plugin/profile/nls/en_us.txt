@@ -19,3 +19,4 @@ IOX_STATUS-1 = Unauthorized
 IOX_STATUS-2 = Failed
 IOX_STATUS-3 = Pending
 CMD-calctrl-REFRESH-NAME = Refresh Now
+CMD-calctrl-EVENTS-NAME = Inspect Cached Events

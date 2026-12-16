@@ -17,6 +17,7 @@ It does not change calendar matching, scheduling, IoX variable safety, OAuth cre
 - Keep Google refresh time, in-memory schedule trust and persistent-cache health independent.
 - Record a persistent-save timestamp only after the replacement is verified.
 - Never expose paths, raw exceptions, OAuth data, provider IDs or private event content in health notices or logs.
+- Keep the optional event-inspection command read-only, in-memory-only, bounded and independent of persistence and scheduling; titles remain governed by the existing privacy opt-in.
 
 ## Required isolated acceptance
 

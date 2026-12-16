@@ -18,7 +18,7 @@ def test_profile_has_the_expected_three_assets_and_version():
         "version.txt",
     ):
         assert (PROFILE / name).is_file(), name
-    assert (PROFILE / "version.txt").read_text().strip() == "1.2.0"
+    assert (PROFILE / "version.txt").read_text().strip() == "1.3.0"
 
 
 def test_nodedef_is_controller_only_with_native_status_drivers():
@@ -40,9 +40,11 @@ def test_nodedef_is_controller_only_with_native_status_drivers():
     assert nodes[0].find("cmds/accepts") is not None
     assert list(nodes[0].find("cmds/sends")) == []
     accepts = list(nodes[0].find("cmds/accepts"))
-    assert len(accepts) == 1
-    assert accepts[0].tag == "cmd"
-    assert accepts[0].attrib == {"id": "REFRESH"}
+    assert [item.tag for item in accepts] == ["cmd", "cmd"]
+    assert [item.attrib for item in accepts] == [
+        {"id": "REFRESH"},
+        {"id": "EVENTS"},
+    ]
 
 
 def test_status_editors_match_driver_uoms_ranges_and_labels():

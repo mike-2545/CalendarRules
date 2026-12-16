@@ -26,5 +26,5 @@ def test_platform_identity_and_install_contract_are_unchanged():
     assert metadata["requiresIoXAccess"] is True
     assert metadata["shortPoll"] == 60
     assert metadata["longPoll"] == 900
-    assert metadata["profileVersion"] == "3.0.0"
+    assert metadata["profileVersion"] == "3.1.0"
     assert (PLUGIN / "requirements.txt").read_text(encoding="utf-8").strip() == "udi_interface==3.4.10"

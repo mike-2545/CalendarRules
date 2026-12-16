@@ -76,6 +76,10 @@ ACTIVITY_NOTICE_KEYS = (
     "calendar_activity_active",
     *(f"calendar_activity_upcoming_{index:02d}" for index in range(1, 11)),
 )
+EVENT_DIAGNOSTIC_NOTICE_KEYS = (
+    "calendar_event_diagnostics",
+    *(f"calendar_event_diagnostic_{index:02d}" for index in range(1, 11)),
+)
 
 
 class CalendarController(udi_interface.Node):
@@ -767,6 +771,93 @@ class CalendarController(udi_interface.Node):
         LOGGER.info("Read-only Google Calendar refresh requested")
         return True
 
+    def inspect_events(self, _command: Any = None) -> bool:
+        """Publish a bounded diagnostic from memory without fetching or writing."""
+
+        for key in EVENT_DIAGNOSTIC_NOTICE_KEYS:
+            self.poly.Notices.delete(key)
+        inspect = getattr(self.oauth_bridge, "event_diagnostics", None)
+        if not callable(inspect) or self.active_configuration is None:
+            self._notice(
+                "calendar_event_diagnostics",
+                "In-memory event diagnostics are unavailable.",
+            )
+            return False
+        try:
+            report = inspect(self.active_configuration)
+            rows = getattr(report, "events", ())
+            count = getattr(report, "event_count", None)
+            fetched_at = getattr(report, "fetched_at", None)
+            if (
+                getattr(report, "status", None) != "available"
+                or type(count) is not int
+                or not 0 <= count <= MAX_STATUS_COUNT
+                or not isinstance(rows, tuple)
+                or len(rows) > self.active_configuration.upcoming_event_limit
+                or not isinstance(fetched_at, datetime)
+                or fetched_at.tzinfo is None
+            ):
+                raise ValueError
+            messages: list[str] = []
+            for row in rows:
+                source = getattr(row, "calendar_source", None)
+                start = getattr(row, "start", None)
+                end = getattr(row, "end", None)
+                all_day = getattr(row, "all_day", None)
+                cancelled = getattr(row, "cancelled", None)
+                duplicates = getattr(row, "duplicate_count", None)
+                title = getattr(row, "title", None)
+                if (
+                    not isinstance(source, str)
+                    or not source.startswith("Calendar ")
+                    or not source.removeprefix("Calendar ").isdigit()
+                    or not isinstance(start, datetime)
+                    or start.tzinfo is None
+                    or not isinstance(end, datetime)
+                    or end.tzinfo is None
+                    or type(all_day) is not bool
+                    or type(cancelled) is not bool
+                    or type(duplicates) is not int
+                    or not 1 <= duplicates <= MAX_STATUS_COUNT
+                    or (
+                        title is not None
+                        and (
+                            not self.active_configuration.show_event_titles
+                            or not isinstance(title, str)
+                            or not 1 <= len(title) <= 80
+                        )
+                    )
+                ):
+                    raise ValueError
+                flags = ["all-day" if all_day else "timed"]
+                if cancelled:
+                    flags.append("cancelled")
+                if duplicates > 1:
+                    flags.append(f"duplicate group of {duplicates}")
+                title_text = f" — {title}" if title is not None else ""
+                messages.append(
+                    f"{source}: {self._format_diagnostic_time(start)} to "
+                    f"{self._format_diagnostic_time(end)} ({', '.join(flags)})"
+                    f"{title_text}"
+                )
+        except Exception:
+            self._notice(
+                "calendar_event_diagnostics",
+                "In-memory event diagnostics could not be validated.",
+            )
+            return False
+
+        suffix = " Display is limited." if getattr(report, "truncated", False) else ""
+        self._notice(
+            "calendar_event_diagnostics",
+            f"Current trusted memory contains {count} events. "
+            f"{self._format_local_time(fetched_at, 'Google snapshot fetched')}"
+            f"{suffix}",
+        )
+        for index, message in enumerate(messages, start=1):
+            self._notice(f"calendar_event_diagnostic_{index:02d}", message)
+        return True
+
     def _refresh_notice(self, message: str) -> None:
         """Publish fixed status text plus a sanitized local synchronization time."""
 
@@ -795,6 +886,16 @@ class CalendarController(udi_interface.Node):
             f"{local_time.day}, {local_time.year}, {hour}:{local_time:%M:%S} "
             f"{meridiem} {zone_label}."
         )
+
+    def _format_diagnostic_time(self, value: datetime) -> str:
+        timezone_name = self.active_configuration.calendar.timezone
+        try:
+            display_zone = ZoneInfo(timezone_name)
+        except (ZoneInfoNotFoundError, TypeError, ValueError):
+            display_zone = timezone.utc
+        local_time = value.astimezone(display_zone)
+        zone_label = local_time.tzname() or "UTC"
+        return f"{local_time:%Y-%m-%d %H:%M} {zone_label}"
 
     def _update_persistence_health(self, outcome: Any) -> None:
         status = getattr(outcome, "persistence_status", None)
@@ -1220,4 +1321,4 @@ class CalendarController(udi_interface.Node):
     def _notice(self, key: str, message: str) -> None:
         self.poly.Notices[key] = message
 
-    commands = {"REFRESH": refresh_now}
+    commands = {"REFRESH": refresh_now, "EVENTS": inspect_events}

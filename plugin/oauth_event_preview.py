@@ -17,6 +17,10 @@ from typing import Any, Callable, Mapping
 from eisy_google_calendar.activity import ActivityResult, calculate_activity
 from eisy_google_calendar.calendar_api import FetchPage, fetch_snapshot
 from eisy_google_calendar.cached_schedule import CachedScheduleEngine
+from eisy_google_calendar.event_diagnostics import (
+    EventDiagnosticReport,
+    diagnose_snapshot,
+)
 from eisy_google_calendar.google_events_http import GoogleEventsHttp
 from eisy_google_calendar.models import SnapshotStatus
 from eisy_google_calendar.preview import preview_snapshot
@@ -470,3 +474,25 @@ class ReadOnlyOAuthEventPreview(ReadOnlyOAuthDiscoveryProbe):
             next_refresh_at=tick.next_refresh_at,
             activity=activity,
         )
+
+    def event_diagnostics(
+        self, configuration: UiConfiguration | None
+    ) -> EventDiagnosticReport:
+        """Inspect only the current in-memory snapshot; never fetch or write."""
+
+        if not isinstance(configuration, UiConfiguration):
+            return EventDiagnosticReport("unavailable")
+        try:
+            with self._schedule_lock:
+                snapshot = (
+                    None if self._schedule_engine is None
+                    else self._schedule_engine.snapshot
+                )
+                return diagnose_snapshot(
+                    configuration.calendar,
+                    snapshot,
+                    show_titles=configuration.show_event_titles,
+                    limit=configuration.upcoming_event_limit,
+                )
+        except Exception:
+            return EventDiagnosticReport("unavailable")
