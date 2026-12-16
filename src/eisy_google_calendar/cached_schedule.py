@@ -20,6 +20,15 @@ DEFAULT_REFRESH_HOURS = 2
 DEFAULT_MAX_SNAPSHOT_AGE = timedelta(days=30)
 DEFAULT_COVERAGE_HORIZON = timedelta(days=32)
 MAX_COVERAGE_HORIZON = timedelta(days=32)
+PERSISTENCE_STATUSES = {
+    "not_configured",
+    "not_attempted",
+    "missing",
+    "restored",
+    "saved",
+    "memory_only",
+    "failed",
+}
 
 
 @dataclass(frozen=True)
@@ -73,6 +82,9 @@ class ScheduleTick:
     next_refresh_at: datetime
     next_evaluation_at: datetime
     warning: Optional[str] = None
+    schedule_trusted: bool = False
+    persistence_status: str = "not_attempted"
+    last_verified_persistent_save_at: datetime | None = None
 
 
 class CachedScheduleEngine:
@@ -107,6 +119,10 @@ class CachedScheduleEngine:
         self._refresh_requested = False
         self._consecutive_failures = 0
         self.last_warning: str | None = None
+        self.persistence_status = (
+            "not_attempted" if storage is not None else "not_configured"
+        )
+        self.last_verified_persistent_save_at: datetime | None = None
 
     @property
     def snapshot(self) -> CalendarSnapshot | None:
@@ -131,6 +147,9 @@ class CachedScheduleEngine:
         self._consecutive_failures = 0
         self._refresh_requested = False
         self.last_warning = "calendar configuration is not valid"
+        self.persistence_status = (
+            "not_attempted" if self.storage is not None else "not_configured"
+        )
 
     def reconfigure(
         self,
@@ -157,6 +176,9 @@ class CachedScheduleEngine:
             self._next_evaluation_at = None
             self._consecutive_failures = 0
             self._refresh_requested = False
+            self.persistence_status = (
+                "not_attempted" if self.storage is not None else "not_configured"
+            )
             self.last_warning = (
                 "calendar configuration changed; a complete snapshot is required"
             )
@@ -190,21 +212,26 @@ class CachedScheduleEngine:
             return self._snapshot is not None
         self._restored = True
         if self.storage is None:
+            self.persistence_status = "not_configured"
             return False
         try:
             restored = self.storage.load()
         except Exception:
             self.last_warning = "cached calendar snapshot could not be loaded"
+            self.persistence_status = "failed"
             return False
         if restored is None:
+            self.persistence_status = "missing"
             return False
         if restored.status is not SnapshotStatus.VALID:
             self.last_warning = "cached calendar snapshot is not trusted"
+            self.persistence_status = "failed"
             return False
         if restored.configuration_fingerprint != self.configuration_fingerprint:
             self.last_warning = (
                 "cached calendar snapshot does not match current configuration"
             )
+            self.persistence_status = "failed"
             return False
         if (
             rules_require_location_data(self.config.rules)
@@ -213,8 +240,13 @@ class CachedScheduleEngine:
             self.last_warning = (
                 "cached calendar snapshot lacks complete location data"
             )
+            self.persistence_status = "failed"
             return False
         self._snapshot = restored
+        self.persistence_status = "restored"
+        candidate = getattr(self.storage, "last_verified_save_at", None)
+        if isinstance(candidate, datetime) and candidate.tzinfo is not None:
+            self.last_verified_persistent_save_at = candidate
         return True
 
     def _retry_delay(self) -> timedelta:
@@ -241,11 +273,21 @@ class CachedScheduleEngine:
         self._snapshot = candidate
         self._consecutive_failures = 0
         self._next_refresh_at = now + self.policy.refresh_interval
-        if self.storage is not None:
-            try:
-                self.storage.save(candidate)
-            except Exception:
-                return True, "trusted snapshot is in memory but could not be persisted"
+        if self.storage is None:
+            self.persistence_status = "not_configured"
+            return True, None
+        try:
+            self.storage.save(candidate)
+        except Exception:
+            self.persistence_status = "memory_only"
+            return True, "trusted snapshot is in memory but could not be persisted"
+        self.persistence_status = "saved"
+        saved_at = getattr(self.storage, "last_verified_save_at", None)
+        self.last_verified_persistent_save_at = (
+            saved_at
+            if isinstance(saved_at, datetime) and saved_at.tzinfo is not None
+            else now
+        )
         return True, None
 
     def _evaluate(self, now: datetime) -> PreviewResult:
@@ -286,6 +328,9 @@ class CachedScheduleEngine:
                 next_refresh_at=self._next_refresh_at,
                 next_evaluation_at=self._next_evaluation_at,
                 warning=warning,
+                schedule_trusted=bool(preview and preview.trusted),
+                persistence_status=self.persistence_status,
+                last_verified_persistent_save_at=self.last_verified_persistent_save_at,
             )
 
         if self._last_observed_at is not None and now < self._last_observed_at:
@@ -327,4 +372,7 @@ class CachedScheduleEngine:
             next_refresh_at=self._next_refresh_at,
             next_evaluation_at=self._next_evaluation_at,
             warning=warning,
+            schedule_trusted=bool(preview and preview.trusted),
+            persistence_status=self.persistence_status,
+            last_verified_persistent_save_at=self.last_verified_persistent_save_at,
         )

@@ -52,6 +52,9 @@ class PeriodicPreviewSummary:
     total_variable_count: int = 0
     write_status: str = "disabled"
     last_successful_sync_at: datetime | None = None
+    schedule_trusted: bool = False
+    persistence_status: str = "not_attempted"
+    last_verified_persistent_save_at: datetime | None = None
     next_refresh_at: datetime | None = None
     manual_refresh_pending: bool = False
     # Titles are private owner-facing data. Keep them out of dataclass reprs so
@@ -391,6 +394,9 @@ class ReadOnlyOAuthEventPreview(ReadOnlyOAuthDiscoveryProbe):
                 refresh_attempted=tick.refresh_attempted,
                 refresh_succeeded=tick.refresh_succeeded,
                 last_successful_sync_at=last_sync,
+                schedule_trusted=tick.schedule_trusted,
+                persistence_status=tick.persistence_status,
+                last_verified_persistent_save_at=tick.last_verified_persistent_save_at,
                 next_refresh_at=tick.next_refresh_at,
             )
         if not tick.preview.trusted:
@@ -411,6 +417,9 @@ class ReadOnlyOAuthEventPreview(ReadOnlyOAuthDiscoveryProbe):
                 refresh_succeeded=tick.refresh_succeeded,
                 evaluated=True,
                 last_successful_sync_at=last_sync,
+                schedule_trusted=False,
+                persistence_status=tick.persistence_status,
+                last_verified_persistent_save_at=tick.last_verified_persistent_save_at,
                 next_refresh_at=tick.next_refresh_at,
                 activity=activity,
             )
@@ -455,6 +464,9 @@ class ReadOnlyOAuthEventPreview(ReadOnlyOAuthDiscoveryProbe):
             total_variable_count=len(tick.preview.desired_states),
             write_status=write_status,
             last_successful_sync_at=last_sync,
+            schedule_trusted=True,
+            persistence_status=tick.persistence_status,
+            last_verified_persistent_save_at=tick.last_verified_persistent_save_at,
             next_refresh_at=tick.next_refresh_at,
             activity=activity,
         )

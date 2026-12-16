@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.4.15 — udi_interface 3.4.10 compatibility (candidate, not released)
+## 0.4.16 — platform-compatible cache persistence (candidate, not released)
+
+- Accept only the legacy owner-private `0700/0600` cache policy or UD's platform-managed group-private `0770/0660` policy, with strict owner, authorized-group, membership, file-type, symlink, path and FreeBSD ACL validation.
+- Preserve atomic cache replacement while applying and revalidating the authorized group and exact group-private modes.
+- Report Google synchronization, in-memory schedule trust and persistent-cache health independently, including the last verified persistent save time.
+- Surface a sanitized warning when a refresh succeeds in memory but persistent storage fails.
+- Keep the reviewed `udi_interface==3.4.10` installation pin and exact 3.4.9/3.4.10 runtime OAuth-source allowlist unchanged.
+
+**Scope:** Issue #17 cache persistence and operator health reporting. No scheduling, IoX variable, OAuth credential or public-store behavior changes. Final acceptance requires evidence that an eisy-ui backup actually contains the CalendarRules cache and reports no skipped CalendarRules paths.
+
+## 0.4.15 — udi_interface 3.4.10 compatibility (accepted source, not published)
 
 - Accept only explicitly reviewed `udi_interface` 3.4.9 and 3.4.10 runtimes, with the verified OAuth Git blob recorded separately for each allowlisted version.
 - Pin new installations to exactly `udi_interface==3.4.10` while retaining verified 3.4.9 runtime compatibility for existing installations and controlled rollback.

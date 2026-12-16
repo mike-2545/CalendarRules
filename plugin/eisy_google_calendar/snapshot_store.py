@@ -7,10 +7,12 @@ import hmac
 import json
 import os
 import stat
-from datetime import datetime
+import subprocess
+import sys
+from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from .models import CalendarEvent, CalendarSnapshot, SnapshotStatus
 from .validation import ConfigurationError, normalize_utc, validate_event
@@ -20,6 +22,10 @@ CACHE_FORMAT = "eisy-google-calendar-snapshot"
 CACHE_VERSION = 3
 LEGACY_CACHE_VERSION = 2
 MAX_CACHE_BYTES = 16 * 1024 * 1024
+OWNER_DIRECTORY_MODE = 0o700
+OWNER_FILE_MODE = 0o600
+GROUP_DIRECTORY_MODE = 0o770
+GROUP_FILE_MODE = 0o660
 
 
 class SnapshotCacheError(Exception):
@@ -34,20 +40,40 @@ class SnapshotStorage(Protocol):
     def save(self, snapshot: CalendarSnapshot) -> None: ...
 
 
-def _require_owner_only(path: Path, *, directory: bool) -> None:
-    """Reject group/other access on POSIX; Windows ACLs are out of scope here."""
+def _freebsd_acl_is_trivial(path: Path) -> bool:
+    """Return whether FreeBSD reports no ACL beyond the mode-derived entries."""
 
-    if os.name == "nt":
-        return
+    if not sys.platform.startswith("freebsd"):
+        return True
+    executable = next(
+        (
+            candidate
+            for candidate in (Path("/bin/getfacl"), Path("/usr/bin/getfacl"))
+            if candidate.is_file() and os.access(candidate, os.X_OK)
+        ),
+        None,
+    )
+    if executable is None:
+        return False
     try:
-        mode = stat.S_IMODE(path.stat().st_mode)
-    except OSError as exc:
-        raise SnapshotCacheError(
-            "snapshot cache permissions could not be read"
-        ) from exc
-    if mode & 0o077:
-        kind = "directory" if directory else "file"
-        raise SnapshotCacheError(f"snapshot cache {kind} must be owner-only")
+        completed = subprocess.run(
+            (str(executable), "-q", "-s", str(path)),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return completed.returncode == 0 and not completed.stdout.strip()
+
+
+def _service_groups() -> set[int]:
+    groups = set(os.getgroups()) if hasattr(os, "getgroups") else set()
+    if hasattr(os, "getegid"):
+        groups.add(os.getegid())
+    return groups
 
 
 def _utc_text(value: Any, path: str) -> str:
@@ -270,20 +296,140 @@ def decode_snapshot(data: bytes) -> CalendarSnapshot:
 
 
 class FileSnapshotStorage:
-    """Store one cache file atomically with owner-only file permissions."""
+    """Store one cache atomically under an explicit private permission policy."""
 
-    def __init__(self, path: Path | str):
-        self.path = Path(path)
+    def __init__(
+        self,
+        path: Path | str,
+        *,
+        group_managed_root: Path | str | None = None,
+        acl_checker: Callable[[Path], bool] | None = None,
+    ):
+        self.path = Path(os.path.abspath(path))
+        self.group_managed_root = (
+            Path(os.path.abspath(group_managed_root))
+            if group_managed_root is not None
+            else None
+        )
+        self._acl_checker = acl_checker or _freebsd_acl_is_trivial
+        self.last_verified_save_at: datetime | None = None
+        if (
+            self.group_managed_root is not None
+            and self.path.parent.parent != self.group_managed_root
+        ):
+            raise SnapshotCacheError("snapshot cache path is outside its managed root")
+
+    def _metadata(
+        self,
+        path: Path,
+        *,
+        directory: bool,
+        allowed_modes: set[int],
+        authorized_gid: int | None = None,
+    ):
+        try:
+            metadata = path.lstat()
+        except OSError as exc:
+            raise SnapshotCacheError("snapshot cache metadata could not be read") from exc
+        expected_type = stat.S_ISDIR if directory else stat.S_ISREG
+        if not expected_type(metadata.st_mode) or path.is_symlink():
+            raise SnapshotCacheError("snapshot cache path type is unsafe")
+        if os.name != "nt":
+            if stat.S_IMODE(metadata.st_mode) not in allowed_modes:
+                raise SnapshotCacheError("snapshot cache permissions are not approved")
+            if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
+                raise SnapshotCacheError("snapshot cache owner is not approved")
+            if authorized_gid is not None and metadata.st_gid != authorized_gid:
+                raise SnapshotCacheError("snapshot cache group is not approved")
+            if not self._acl_checker(path):
+                raise SnapshotCacheError("snapshot cache ACL is not approved")
+        return metadata
+
+    def _managed_gid(self) -> int | None:
+        root = self.group_managed_root
+        if root is None:
+            return None
+        metadata = self._metadata(
+            root,
+            directory=True,
+            allowed_modes={OWNER_DIRECTORY_MODE, GROUP_DIRECTORY_MODE},
+        )
+        if os.name == "nt":
+            return None
+        if os.name != "nt" and metadata.st_gid not in _service_groups():
+            raise SnapshotCacheError("snapshot cache group membership is not approved")
+        return metadata.st_gid
+
+    def _validate_directory(self, *, migrate: bool = False):
+        authorized_gid = self._managed_gid()
+        allowed_modes = {OWNER_DIRECTORY_MODE}
+        if authorized_gid is not None:
+            allowed_modes.add(GROUP_DIRECTORY_MODE)
+        if not self.path.parent.exists():
+            try:
+                self.path.parent.mkdir(mode=OWNER_DIRECTORY_MODE)
+            except OSError as exc:
+                raise SnapshotCacheError("snapshot cache directory could not be created") from exc
+        metadata = self._metadata(
+            self.path.parent,
+            directory=True,
+            allowed_modes=allowed_modes,
+            authorized_gid=authorized_gid,
+        )
+        if authorized_gid is not None and migrate:
+            try:
+                os.chmod(self.path.parent, GROUP_DIRECTORY_MODE)
+            except OSError as exc:
+                raise SnapshotCacheError("snapshot cache permissions could not be applied") from exc
+            self._metadata(
+                self.path.parent,
+                directory=True,
+                allowed_modes={GROUP_DIRECTORY_MODE},
+                authorized_gid=authorized_gid,
+            )
+        return authorized_gid, metadata
+
+    def _file_metadata(self, *, authorized_gid: int | None):
+        modes = {OWNER_FILE_MODE}
+        if authorized_gid is not None:
+            modes.add(GROUP_FILE_MODE)
+        return self._metadata(
+            self.path,
+            directory=False,
+            allowed_modes=modes,
+            authorized_gid=authorized_gid,
+        )
+
+    @staticmethod
+    def _timestamp(metadata) -> datetime:
+        return datetime.fromtimestamp(metadata.st_mtime, tz=timezone.utc)
 
     def load(self) -> CalendarSnapshot | None:
         try:
-            if not self.path.exists():
+            try:
+                self.path.lstat()
+            except FileNotFoundError:
                 return None
-            _require_owner_only(self.path.parent, directory=True)
-            _require_owner_only(self.path, directory=False)
-            if self.path.stat().st_size > MAX_CACHE_BYTES:
+            authorized_gid, directory_metadata = self._validate_directory()
+            metadata = self._file_metadata(authorized_gid=authorized_gid)
+            if authorized_gid is not None and os.name != "nt":
+                policy = (
+                    stat.S_IMODE(directory_metadata.st_mode),
+                    stat.S_IMODE(metadata.st_mode),
+                )
+                if policy not in {
+                    (OWNER_DIRECTORY_MODE, OWNER_FILE_MODE),
+                    (GROUP_DIRECTORY_MODE, GROUP_FILE_MODE),
+                }:
+                    raise SnapshotCacheError(
+                        "snapshot cache permission policy is inconsistent"
+                    )
+            if metadata.st_size > MAX_CACHE_BYTES:
                 raise SnapshotCacheError("snapshot cache is too large")
-            return decode_snapshot(self.path.read_bytes())
+            snapshot = decode_snapshot(self.path.read_bytes())
+            verified = self._file_metadata(authorized_gid=authorized_gid)
+            self.last_verified_save_at = self._timestamp(verified)
+            return snapshot
         except SnapshotCacheError:
             raise
         except OSError as exc:
@@ -293,25 +439,47 @@ class FileSnapshotStorage:
         encoded = encode_snapshot(snapshot)
         temporary_path = None
         try:
-            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            _require_owner_only(self.path.parent, directory=True)
+            authorized_gid, _directory_metadata = self._validate_directory(migrate=True)
             descriptor, temporary_name = tempfile.mkstemp(
                 dir=self.path.parent,
                 prefix=f".{self.path.name}.",
                 suffix=".tmp",
             )
             temporary_path = Path(temporary_name)
+            if authorized_gid is not None and hasattr(os, "fchown"):
+                os.fchown(descriptor, -1, authorized_gid)
+            target_mode = (
+                GROUP_FILE_MODE if authorized_gid is not None else OWNER_FILE_MODE
+            )
             if hasattr(os, "fchmod"):
-                os.fchmod(descriptor, 0o600)
+                os.fchmod(descriptor, target_mode)
             else:
-                os.chmod(temporary_path, 0o600)
+                os.chmod(temporary_path, target_mode)
             with os.fdopen(descriptor, "wb") as stream:
                 stream.write(encoded)
                 stream.flush()
                 os.fsync(stream.fileno())
+            self._metadata(
+                temporary_path,
+                directory=False,
+                allowed_modes={target_mode},
+                authorized_gid=authorized_gid,
+            )
             os.replace(temporary_path, self.path)
             temporary_path = None
-            os.chmod(self.path, 0o600)
+            metadata = self._file_metadata(authorized_gid=authorized_gid)
+            if os.name != "nt":
+                directory_descriptor = os.open(
+                    self.path.parent,
+                    os.O_RDONLY
+                    | getattr(os, "O_DIRECTORY", 0)
+                    | getattr(os, "O_NOFOLLOW", 0),
+                )
+                try:
+                    os.fsync(directory_descriptor)
+                finally:
+                    os.close(directory_descriptor)
+            self.last_verified_save_at = self._timestamp(metadata)
         except (OSError, SnapshotCacheError) as exc:
             raise SnapshotCacheError("snapshot cache could not be written") from exc
         finally:

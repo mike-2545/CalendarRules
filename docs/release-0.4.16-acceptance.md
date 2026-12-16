@@ -1,0 +1,31 @@
+# CalendarRules 0.4.16 maintenance acceptance
+
+**Status:** development candidate for operator review. Do not deploy, merge or publish without explicit authorization.
+
+## Scope
+
+This release remediates issue #17: UD-managed native plugin persistence uses group-private `0770/0660` permissions, while earlier CalendarRules releases required owner-only `0700/0600`. It also corrects the separate defect that hid persistent-cache failures behind a successful Google refresh notice.
+
+It does not change calendar matching, scheduling, IoX variable safety, OAuth credentials, the reviewed SDK allowlist or public store settings. The installation dependency remains pinned to `udi_interface==3.4.10`; runtime and preflight validation remain limited to reviewed 3.4.9 and 3.4.10 OAuth source.
+
+## Review contract
+
+- Accept only coherent `0700/0600` or `0770/0660` cache directory/file policies.
+- For group-private native persistence, derive the authorized GID from the platform-created `persist` directory and require service-account membership.
+- Reject wrong owners, wrong groups, world access, mixed policies, unsafe types, symlinks, paths outside the managed root and nontrivial FreeBSD ACLs.
+- Preserve checksum validation, atomic replacement, fsync and post-write metadata validation.
+- Keep Google refresh time, in-memory schedule trust and persistent-cache health independent.
+- Record a persistent-save timestamp only after the replacement is verified.
+- Never expose paths, raw exceptions, OAuth data, provider IDs or private event content in health notices or logs.
+
+## Required isolated acceptance
+
+1. Preserve a checksum-verified pre-update cache export and known-good rollback package.
+2. Confirm the installed service account, `persist` owner/group/modes and trivial ACL baseline without changing them manually.
+3. Install the candidate through the supported native path and confirm a Google refresh updates both the in-memory schedule and the `0770/0660` cache.
+4. Confirm the cache timestamp and checksum change only after a verified save and that the operator notice reports the separate Google, memory and persistence states.
+5. In an isolated environment, make Google unavailable, restart and confirm a fresh compatible cache restores safely while stale, corrupt, wrong-owner, wrong-group, unsafe-mode and symlinked caches fail closed.
+6. Create an eisy-ui backup, inspect the skipped-file report and independently prove the CalendarRules cache is present in the archive. Backup completion alone is insufficient.
+7. Restore only on a disposable controller or slot and confirm configuration, OAuth integration and cache integrity without touching production equipment.
+
+Production promotion requires operator review of local regression, deterministic packaging and the isolated acceptance evidence above.

@@ -272,27 +272,6 @@ def test_interrupted_atomic_replace_preserves_prior_trusted_cache(
     assert list(path.parent.glob(f".{path.name}.*.tmp")) == []
 
 
-@pytest.mark.parametrize(
-    "directory,mode,kind",
-    [
-        (True, stat.S_IFDIR | 0o755, "directory"),
-        (False, stat.S_IFREG | 0o644, "file"),
-    ],
-)
-def test_posix_permission_check_rejects_group_or_other_access(
-    monkeypatch, directory, mode, kind
-):
-    class FakePath:
-        def stat(self):
-            return type("FakeStat", (), {"st_mode": mode})()
-
-    monkeypatch.setattr(snapshot_store_module.os, "name", "posix")
-    with pytest.raises(SnapshotCacheError, match=f"{kind} must be owner-only"):
-        snapshot_store_module._require_owner_only(
-            FakePath(), directory=directory
-        )
-
-
 def test_runtime_cache_names_are_excluded_from_git():
     gitignore = (ROOT / ".gitignore").read_text()
     assert "*.calendar-cache.json" in gitignore
@@ -314,8 +293,12 @@ def test_native_persist_cache_is_private_and_survives_simulated_code_update(
     # independently without touching the owner-only persist subtree.
     home = tmp_path / "different-account" / "slot-29"
     home.mkdir(parents=True)
-    cache = home / "persist" / "calendarrules" / "schedule.calendar-cache.json"
-    first = FileSnapshotStorage(cache)
+    persist = home / "persist"
+    persist.mkdir()
+    if os.name != "nt":
+        persist.chmod(0o770)
+    cache = persist / "calendarrules" / "schedule.calendar-cache.json"
+    first = FileSnapshotStorage(cache, group_managed_root=persist)
     assert first.load() is None
     assert not (home / ".calendar-cache").exists()
 
@@ -323,29 +306,155 @@ def test_native_persist_cache_is_private_and_survives_simulated_code_update(
     assert cache.is_file()
     assert not (home / ".calendar-cache").exists()
     if os.name != "nt":
-        assert stat.S_IMODE(cache.parent.stat().st_mode) == 0o700
-        assert stat.S_IMODE(cache.stat().st_mode) == 0o600
+        assert stat.S_IMODE(cache.parent.stat().st_mode) == 0o770
+        assert stat.S_IMODE(cache.stat().st_mode) == 0o660
+    assert first.last_verified_save_at is not None
 
     # Recreate the storage object as a new app version would on restart.
-    second = FileSnapshotStorage(cache)
+    second = FileSnapshotStorage(cache, group_managed_root=persist)
     restored = second.load()
     assert restored is not None
     assert restored.configuration_fingerprint == PRIVATE_FINGERPRINT
     assert restored.events[0].location == "Private Workshop East"
     assert restored.location_data_complete is True
+    assert second.last_verified_save_at is not None
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX owner-only file enforcement")
-def test_native_persist_cache_rejects_exposed_permissions(tmp_path):
-    private = tmp_path / "persist" / "calendarrules"
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission enforcement")
+def test_group_managed_cache_rejects_unapproved_permissions(tmp_path):
+    persist = tmp_path / "persist"
+    persist.mkdir(mode=0o770)
+    persist.chmod(0o770)
+    private = persist / "calendarrules"
     cache = private / "schedule.calendar-cache.json"
-    store = FileSnapshotStorage(cache)
+    store = FileSnapshotStorage(cache, group_managed_root=persist)
     store.save(trusted_snapshot())
 
     private.chmod(0o755)
-    with pytest.raises(SnapshotCacheError, match="directory must be owner-only"):
+    with pytest.raises(SnapshotCacheError, match="permissions are not approved"):
         store.load()
-    private.chmod(0o700)
+    private.chmod(0o770)
     cache.chmod(0o644)
-    with pytest.raises(SnapshotCacheError, match="file must be owner-only"):
+    with pytest.raises(SnapshotCacheError, match="permissions are not approved"):
         store.load()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission enforcement")
+def test_legacy_owner_private_cache_remains_supported(tmp_path):
+    cache = tmp_path / "legacy" / "schedule.calendar-cache.json"
+    store = FileSnapshotStorage(cache)
+    store.save(trusted_snapshot())
+    assert stat.S_IMODE(cache.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(cache.stat().st_mode) == 0o600
+    assert store.load() is not None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX ACL enforcement")
+def test_nontrivial_acl_is_rejected_without_disclosing_acl(tmp_path):
+    cache = tmp_path / "legacy" / "schedule.calendar-cache.json"
+    store = FileSnapshotStorage(cache)
+    store.save(trusted_snapshot())
+    guarded = FileSnapshotStorage(cache, acl_checker=lambda _path: False)
+    with pytest.raises(SnapshotCacheError, match="ACL is not approved"):
+        guarded.load()
+
+
+def test_group_managed_path_must_be_directly_under_approved_root(tmp_path):
+    persist = tmp_path / "persist"
+    with pytest.raises(SnapshotCacheError, match="outside its managed root"):
+        FileSnapshotStorage(
+            tmp_path / "other" / "calendarrules" / "cache.json",
+            group_managed_root=persist,
+        )
+
+
+def test_freebsd_acl_check_requires_trivial_acl(monkeypatch):
+    class Completed:
+        returncode = 0
+        stdout = b""
+
+    monkeypatch.setattr(snapshot_store_module.sys, "platform", "freebsd14")
+    monkeypatch.setattr(Path, "is_file", lambda _path: True)
+    monkeypatch.setattr(snapshot_store_module.os, "access", lambda *_args: True)
+    monkeypatch.setattr(
+        snapshot_store_module.subprocess,
+        "run",
+        lambda *_args, **_kwargs: Completed(),
+    )
+    assert snapshot_store_module._freebsd_acl_is_trivial(Path("/safe/cache"))
+
+    Completed.stdout = b"user:unexpected:rwx\n"
+    assert not snapshot_store_module._freebsd_acl_is_trivial(Path("/safe/cache"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission enforcement")
+def test_group_managed_cache_rejects_mixed_permission_policies(tmp_path):
+    persist = tmp_path / "persist"
+    persist.mkdir()
+    persist.chmod(0o770)
+    cache_dir = persist / "calendarrules"
+    cache_dir.mkdir()
+    cache_dir.chmod(0o770)
+    cache = cache_dir / "schedule.calendar-cache.json"
+    cache.write_bytes(encode_snapshot(trusted_snapshot()))
+    cache.chmod(0o600)
+    store = FileSnapshotStorage(cache, group_managed_root=persist)
+
+    with pytest.raises(SnapshotCacheError, match="policy is inconsistent"):
+        store.load()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission enforcement")
+def test_group_managed_save_migrates_legacy_pair_atomically(tmp_path):
+    persist = tmp_path / "persist"
+    persist.mkdir()
+    persist.chmod(0o770)
+    cache_dir = persist / "calendarrules"
+    cache_dir.mkdir()
+    cache_dir.chmod(0o700)
+    cache = cache_dir / "schedule.calendar-cache.json"
+    cache.write_bytes(encode_snapshot(trusted_snapshot()))
+    cache.chmod(0o600)
+    original = decode_snapshot(cache.read_bytes())
+    store = FileSnapshotStorage(cache, group_managed_root=persist)
+
+    assert store.load() == original
+    store.save(trusted_snapshot())
+
+    assert stat.S_IMODE(cache_dir.stat().st_mode) == 0o770
+    assert stat.S_IMODE(cache.stat().st_mode) == 0o660
+    assert store.load() is not None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX group enforcement")
+def test_group_managed_root_requires_service_group_membership(tmp_path, monkeypatch):
+    persist = tmp_path / "persist"
+    persist.mkdir()
+    persist.chmod(0o770)
+    monkeypatch.setattr(snapshot_store_module, "_service_groups", lambda: set())
+    store = FileSnapshotStorage(
+        persist / "calendarrules" / "schedule.calendar-cache.json",
+        group_managed_root=persist,
+    )
+
+    with pytest.raises(SnapshotCacheError, match="could not be written") as captured:
+        store.save(trusted_snapshot())
+    assert "group membership" in str(captured.value.__cause__)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink enforcement")
+def test_group_managed_cache_rejects_symlinked_directory(tmp_path):
+    persist = tmp_path / "persist"
+    persist.mkdir(mode=0o770)
+    persist.chmod(0o770)
+    real = tmp_path / "real"
+    real.mkdir(mode=0o770)
+    linked = persist / "calendarrules"
+    linked.symlink_to(real, target_is_directory=True)
+    store = FileSnapshotStorage(
+        linked / "schedule.calendar-cache.json",
+        group_managed_root=persist,
+    )
+    with pytest.raises(SnapshotCacheError, match="could not be written") as captured:
+        store.save(trusted_snapshot())
+    assert "path type is unsafe" in str(captured.value.__cause__)

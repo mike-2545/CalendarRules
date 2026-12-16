@@ -53,6 +53,15 @@ CACHE_DRIVER_VALUES = {
     "untrusted": 0,
     "trusted": 1,
 }
+PERSISTENCE_STATUSES = {
+    "not_configured",
+    "not_attempted",
+    "missing",
+    "restored",
+    "saved",
+    "memory_only",
+    "failed",
+}
 IOX_DRIVER_VALUES = {
     "ready": 0,
     "inactive": 1,
@@ -121,6 +130,8 @@ class CalendarController(udi_interface.Node):
         )
         self.configuration_status = "not_configured"
         self.cache_status = "unavailable"
+        self.schedule_trusted = False
+        self.persistence_status = "not_attempted"
         self.refresh_status = "idle"
         self.events_evaluated = 0
         self.targets_desired_on = 0
@@ -128,6 +139,8 @@ class CalendarController(udi_interface.Node):
             "pending" if iox_read_only_probe is not None else "unauthorized"
         )
         self.last_successful_sync_at: datetime | None = None
+        self.last_verified_persistent_save_at: datetime | None = None
+        self._last_logged_persistence_status: str | None = None
         self._manual_refresh_pending = False
         self.config_received = False
         self.custom_params_received = False
@@ -430,6 +443,12 @@ class CalendarController(udi_interface.Node):
         sync_time = getattr(outcome, "last_successful_sync_at", None)
         if isinstance(sync_time, datetime) and sync_time.tzinfo is not None:
             self.last_successful_sync_at = sync_time.astimezone(timezone.utc)
+        explicit_persistence = (
+            outcome is not None
+            and getattr(outcome, "persistence_status", None) in PERSISTENCE_STATUSES
+        )
+        if explicit_persistence:
+            self._update_persistence_health(outcome)
 
         if status in ("pending", "cancelled"):
             if self._manual_refresh_pending or bool(
@@ -454,7 +473,11 @@ class CalendarController(udi_interface.Node):
             if valid_counts:
                 write_status = getattr(outcome, "write_status", "disabled")
                 self.google_auth_status = "schedule_ready"
-                self._set_cache_status("trusted")
+                self.schedule_trusted = bool(
+                    getattr(outcome, "schedule_trusted", True)
+                )
+                if not explicit_persistence:
+                    self._update_persistence_health(outcome)
                 self._set_evaluation_counts(events, active)
                 refresh = (
                     "refresh succeeded"
@@ -466,6 +489,7 @@ class CalendarController(udi_interface.Node):
                 message = (
                     f"Calendar schedule {refresh}: {events} events checked; "
                     f"{active} of {total} state variables should be ON. "
+                    "The current schedule is trusted in memory. "
                     + (
                         "IoX state verified without a change."
                         if write_status == "noop"
@@ -505,7 +529,9 @@ class CalendarController(udi_interface.Node):
             status = "untrusted"
 
         self.google_auth_status = "schedule_unavailable"
-        self._set_cache_status("unavailable")
+        self.schedule_trusted = False
+        if self.persistence_status not in {"saved", "restored"}:
+            self._set_cache_status("unavailable")
         self._set_evaluation_counts(0, 0)
         messages = {
             "blocked_logging": "Calendar schedule blocked: log level must be Info or higher.",
@@ -744,30 +770,79 @@ class CalendarController(udi_interface.Node):
     def _refresh_notice(self, message: str) -> None:
         """Publish fixed status text plus a sanitized local synchronization time."""
 
-        if self.last_successful_sync_at is None:
-            suffix = "Last successful Google sync: not available."
-        else:
-            timezone_name = "UTC"
-            if self.active_configuration is not None:
-                timezone_name = self.active_configuration.calendar.timezone
-            try:
-                display_zone = ZoneInfo(timezone_name)
-            except (ZoneInfoNotFoundError, TypeError, ValueError):
-                # Active configuration is normally already validated. Keep a
-                # deterministic, sanitized fallback if state is incomplete or
-                # unexpectedly incompatible; never echo a raw timezone value.
-                display_zone = timezone.utc
-            local_time = self.last_successful_sync_at.astimezone(display_zone)
-            hour = local_time.hour % 12 or 12
-            meridiem = "AM" if local_time.hour < 12 else "PM"
-            zone_label = local_time.tzname() or "UTC"
-            suffix = (
-                "Last successful Google sync: "
-                f"{MONTH_ABBREVIATIONS[local_time.month]} {local_time.day}, "
-                f"{local_time.year}, {hour}:{local_time:%M:%S} "
-                f"{meridiem} {zone_label}."
-            )
+        suffix = self._format_local_time(
+            self.last_successful_sync_at,
+            "Last successful Google sync",
+        )
         self._notice("calendar_refresh", f"{message} {suffix}")
+
+    def _format_local_time(self, value: datetime | None, label: str) -> str:
+        if value is None:
+            return f"{label}: not available."
+        timezone_name = "UTC"
+        if self.active_configuration is not None:
+            timezone_name = self.active_configuration.calendar.timezone
+        try:
+            display_zone = ZoneInfo(timezone_name)
+        except (ZoneInfoNotFoundError, TypeError, ValueError):
+            display_zone = timezone.utc
+        local_time = value.astimezone(display_zone)
+        hour = local_time.hour % 12 or 12
+        meridiem = "AM" if local_time.hour < 12 else "PM"
+        zone_label = local_time.tzname() or "UTC"
+        return (
+            f"{label}: {MONTH_ABBREVIATIONS[local_time.month]} "
+            f"{local_time.day}, {local_time.year}, {hour}:{local_time:%M:%S} "
+            f"{meridiem} {zone_label}."
+        )
+
+    def _update_persistence_health(self, outcome: Any) -> None:
+        status = getattr(outcome, "persistence_status", None)
+        if status not in PERSISTENCE_STATUSES:
+            status = (
+                "saved"
+                if getattr(outcome, "refresh_succeeded", None) is True
+                else "restored"
+            )
+        saved_at = getattr(outcome, "last_verified_persistent_save_at", None)
+        if isinstance(saved_at, datetime) and saved_at.tzinfo is not None:
+            self.last_verified_persistent_save_at = saved_at.astimezone(timezone.utc)
+        self.persistence_status = status
+        verified = self._format_local_time(
+            self.last_verified_persistent_save_at,
+            "Last verified persistent cache save",
+        )
+        if status in {"saved", "restored"}:
+            self._set_cache_status("trusted")
+            prefix = (
+                "Persistent calendar cache saved and verified."
+                if status == "saved"
+                else "Trusted schedule restored from persistent cache."
+            )
+            self._notice("calendar_cache", f"{prefix} {verified}")
+        elif status == "memory_only":
+            self._set_cache_status("unavailable")
+            self._notice(
+                "calendar_cache",
+                "Google refresh succeeded, but the trusted schedule is available "
+                "only in memory. A restart may require another successful Google "
+                f"refresh. {verified}",
+            )
+        else:
+            self._set_cache_status("unavailable")
+            self._notice(
+                "calendar_cache",
+                "Persistent calendar cache is unavailable. The current in-memory "
+                f"schedule is reported separately. {verified}",
+            )
+        if status != self._last_logged_persistence_status:
+            if status == "memory_only":
+                LOGGER.warning(
+                    "Calendar cache persistence failed; trusted schedule remains in memory"
+                )
+            elif status == "failed":
+                LOGGER.warning("Calendar cache validation or restoration failed")
+            self._last_logged_persistence_status = status
 
     @property
     def minute_poll_verified(self) -> bool:

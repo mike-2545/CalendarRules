@@ -86,6 +86,11 @@ class MemoryStorage:
         self.saves += 1
 
 
+class FailingSaveStorage(MemoryStorage):
+    def save(self, snapshot):
+        raise OSError("PRIVATE CACHE PATH AND CONTENT")
+
+
 def engine(clock, provider, *, policy=None, storage=None, rules=(), calendars=("synthetic",)):
     return CachedScheduleEngine(
         config(*rules, calendars=calendars),
@@ -164,6 +169,25 @@ def test_failed_refresh_now_retains_cache_and_local_transitions():
     assert schedule.snapshot is trusted
     assert storage.saves == 1
     assert "PRIVATE" not in (expired.warning or "")
+
+
+def test_successful_refresh_reports_trusted_memory_when_persistence_fails():
+    clock = FakeClock()
+    schedule = engine(
+        clock,
+        FakeProvider([raw_event()]),
+        storage=FailingSaveStorage(),
+    )
+
+    result = schedule.tick()
+
+    assert result.refresh_succeeded is True
+    assert result.schedule_trusted is True
+    assert result.persistence_status == "memory_only"
+    assert result.last_verified_persistent_save_at is None
+    assert result.preview is not None and result.preview.source_event_count == 1
+    assert result.warning == "trusted snapshot is in memory but could not be persisted"
+    assert "PRIVATE" not in result.warning
 
 
 def test_refresh_choices_are_one_two_or_four_hours_with_two_default():
