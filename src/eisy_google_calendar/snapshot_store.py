@@ -27,10 +27,36 @@ OWNER_FILE_MODE = 0o600
 GROUP_DIRECTORY_MODE = 0o770
 GROUP_FILE_MODE = 0o660
 FREEBSD_ACL_TYPE_NFS4 = 0x00000004
+PERSISTENCE_FAILURE_CODES = frozenset(
+    {
+        "serialization",
+        "managed_root_create",
+        "managed_root_policy",
+        "managed_root_race",
+        "cache_directory_create",
+        "cache_directory_policy",
+        "cache_directory_race",
+        "temporary_file",
+        "write_fsync",
+        "atomic_replace",
+        "post_replace_validation",
+        "directory_fsync",
+        "restore_validation",
+        "unclassified",
+    }
+)
 
 
 class SnapshotCacheError(Exception):
     """Raised when a trusted snapshot cannot be safely stored or restored."""
+
+    def __init__(self, message: str, *, failure_code: str = "unclassified"):
+        super().__init__(message)
+        self.failure_code = (
+            failure_code
+            if failure_code in PERSISTENCE_FAILURE_CODES
+            else "unclassified"
+        )
 
 
 class SnapshotStorage(Protocol):
@@ -377,46 +403,302 @@ class FileSnapshotStorage:
                 raise SnapshotCacheError("snapshot cache ACL is not approved")
         return metadata
 
-    def _managed_gid(self) -> int | None:
+    def _create_managed_root(self):
+        """Create one missing platform root under a validated plugin home."""
+
+        root = self.group_managed_root
+        if root is None:  # pragma: no cover - guarded by caller
+            raise SnapshotCacheError(
+                "snapshot managed root is unavailable",
+                failure_code="managed_root_policy",
+            )
+        plugin_home = root.parent
+        try:
+            home_metadata = self._metadata(
+                plugin_home,
+                directory=True,
+                allowed_modes={OWNER_DIRECTORY_MODE, GROUP_DIRECTORY_MODE},
+            )
+        except SnapshotCacheError as exc:
+            raise SnapshotCacheError(
+                "snapshot managed root parent is not approved",
+                failure_code="managed_root_policy",
+            ) from exc
+
+        descriptor = None
+        root_descriptor = None
+        try:
+            flags = (
+                os.O_RDONLY
+                | getattr(os, "O_CLOEXEC", 0)
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_DIRECTORY", 0)
+            )
+            descriptor = os.open(plugin_home, flags)
+            opened = os.fstat(descriptor)
+            if (opened.st_dev, opened.st_ino) != (
+                home_metadata.st_dev,
+                home_metadata.st_ino,
+            ):
+                raise SnapshotCacheError(
+                    "snapshot managed root parent identity changed",
+                    failure_code="managed_root_race",
+                )
+            if os.name != "nt" and not _freebsd_acl_fd_is_trivial(descriptor):
+                raise SnapshotCacheError(
+                    "snapshot managed root parent ACL is not approved",
+                    failure_code="managed_root_policy",
+                )
+            try:
+                if os.name == "nt":
+                    root.mkdir(mode=OWNER_DIRECTORY_MODE)
+                else:
+                    os.mkdir(root.name, mode=OWNER_DIRECTORY_MODE, dir_fd=descriptor)
+            except FileExistsError as exc:
+                raise SnapshotCacheError(
+                    "snapshot managed root creation raced",
+                    failure_code="managed_root_race",
+                ) from exc
+            except OSError as exc:
+                raise SnapshotCacheError(
+                    "snapshot managed root could not be created",
+                    failure_code="managed_root_create",
+                ) from exc
+
+            created = self._metadata(
+                root,
+                directory=True,
+                allowed_modes={OWNER_DIRECTORY_MODE},
+                authorized_gid=None if os.name == "nt" else home_metadata.st_gid,
+            )
+            if os.name != "nt" and created.st_gid != home_metadata.st_gid:
+                raise SnapshotCacheError(
+                    "snapshot managed root group inheritance failed",
+                    failure_code="managed_root_policy",
+                )
+            try:
+                if os.name == "nt":
+                    os.chmod(root, GROUP_DIRECTORY_MODE)
+                else:
+                    root_descriptor = os.open(
+                        root.name,
+                        os.O_RDONLY
+                        | getattr(os, "O_CLOEXEC", 0)
+                        | getattr(os, "O_NOFOLLOW", 0)
+                        | getattr(os, "O_DIRECTORY", 0),
+                        dir_fd=descriptor,
+                    )
+                    opened_root = os.fstat(root_descriptor)
+                    if (opened_root.st_dev, opened_root.st_ino) != (
+                        created.st_dev,
+                        created.st_ino,
+                    ):
+                        raise SnapshotCacheError(
+                            "snapshot managed root identity changed",
+                            failure_code="managed_root_race",
+                        )
+                    if not _freebsd_acl_fd_is_trivial(root_descriptor):
+                        raise SnapshotCacheError(
+                            "snapshot managed root ACL is not approved",
+                            failure_code="managed_root_policy",
+                        )
+                    os.fchmod(root_descriptor, GROUP_DIRECTORY_MODE)
+                    opened_root = os.fstat(root_descriptor)
+                    if (
+                        opened_root.st_uid != os.geteuid()
+                        or opened_root.st_gid != home_metadata.st_gid
+                        or stat.S_IMODE(opened_root.st_mode) != GROUP_DIRECTORY_MODE
+                        or not _freebsd_acl_fd_is_trivial(root_descriptor)
+                    ):
+                        raise SnapshotCacheError(
+                            "snapshot managed root descriptor is not approved",
+                            failure_code="managed_root_policy",
+                        )
+            except OSError as exc:
+                raise SnapshotCacheError(
+                    "snapshot managed root permissions could not be applied",
+                    failure_code="managed_root_create",
+                ) from exc
+            verified = self._metadata(
+                root,
+                directory=True,
+                allowed_modes={GROUP_DIRECTORY_MODE},
+                authorized_gid=None if os.name == "nt" else home_metadata.st_gid,
+            )
+            if (verified.st_dev, verified.st_ino) != (
+                created.st_dev,
+                created.st_ino,
+            ):
+                raise SnapshotCacheError(
+                    "snapshot managed root identity changed",
+                    failure_code="managed_root_race",
+                )
+            parent_after = os.fstat(descriptor)
+            if (parent_after.st_dev, parent_after.st_ino) != (
+                home_metadata.st_dev,
+                home_metadata.st_ino,
+            ):
+                raise SnapshotCacheError(
+                    "snapshot managed root parent identity changed",
+                    failure_code="managed_root_race",
+                )
+            return verified
+        except SnapshotCacheError:
+            raise
+        except OSError as exc:
+            raise SnapshotCacheError(
+                "snapshot managed root could not be created",
+                failure_code="managed_root_create",
+            ) from exc
+        finally:
+            if root_descriptor is not None:
+                try:
+                    os.close(root_descriptor)
+                except OSError:
+                    pass
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+
+    def _managed_metadata(self, *, create: bool = False):
         root = self.group_managed_root
         if root is None:
-            return None
-        metadata = self._metadata(
-            root,
-            directory=True,
-            allowed_modes={OWNER_DIRECTORY_MODE, GROUP_DIRECTORY_MODE},
-        )
+            return None, None
+        try:
+            root.lstat()
+        except FileNotFoundError:
+            if not create:
+                raise SnapshotCacheError(
+                    "snapshot managed root is missing",
+                    failure_code="managed_root_policy",
+                )
+            metadata = self._create_managed_root()
+        except OSError as exc:
+            raise SnapshotCacheError(
+                "snapshot managed root metadata could not be read",
+                failure_code="managed_root_policy",
+            ) from exc
+        else:
+            try:
+                metadata = self._metadata(
+                    root,
+                    directory=True,
+                    allowed_modes={OWNER_DIRECTORY_MODE, GROUP_DIRECTORY_MODE},
+                )
+            except SnapshotCacheError as exc:
+                raise SnapshotCacheError(
+                    "snapshot managed root is not approved",
+                    failure_code="managed_root_policy",
+                ) from exc
         if os.name == "nt":
-            return None
-        return metadata.st_gid
+            return None, metadata
+        return metadata.st_gid, metadata
 
-    def _validate_directory(self, *, migrate: bool = False):
-        authorized_gid = self._managed_gid()
+    def _managed_gid(self) -> int | None:
+        """Return the validated managed GID without creating filesystem state."""
+
+        authorized_gid, _metadata = self._managed_metadata(create=False)
+        return authorized_gid
+
+    def _validate_directory(self, *, create: bool = False):
+        authorized_gid, root_metadata = self._managed_metadata(create=create)
         allowed_modes = {OWNER_DIRECTORY_MODE}
         if authorized_gid is not None:
             allowed_modes.add(GROUP_DIRECTORY_MODE)
+        created = False
         if not self.path.parent.exists():
+            if not create:
+                raise SnapshotCacheError(
+                    "snapshot cache directory is missing",
+                    failure_code="cache_directory_policy",
+                )
             try:
                 self.path.parent.mkdir(mode=OWNER_DIRECTORY_MODE)
+                created = True
+            except FileExistsError as exc:
+                raise SnapshotCacheError(
+                    "snapshot cache directory creation raced",
+                    failure_code="cache_directory_race",
+                ) from exc
             except OSError as exc:
-                raise SnapshotCacheError("snapshot cache directory could not be created") from exc
+                raise SnapshotCacheError(
+                    "snapshot cache directory could not be created",
+                    failure_code="cache_directory_create",
+                ) from exc
         metadata = self._metadata(
             self.path.parent,
             directory=True,
-            allowed_modes=allowed_modes,
+            allowed_modes={OWNER_DIRECTORY_MODE} if created else allowed_modes,
             authorized_gid=authorized_gid,
         )
-        if authorized_gid is not None and migrate:
+        if created and authorized_gid is not None:
+            target_mode = (
+                GROUP_DIRECTORY_MODE
+                if root_metadata is not None
+                and stat.S_IMODE(root_metadata.st_mode) == GROUP_DIRECTORY_MODE
+                else OWNER_DIRECTORY_MODE
+            )
             try:
-                os.chmod(self.path.parent, GROUP_DIRECTORY_MODE)
+                if os.name == "nt":
+                    os.chmod(self.path.parent, target_mode)
+                else:
+                    directory_descriptor = os.open(
+                        self.path.parent,
+                        os.O_RDONLY
+                        | getattr(os, "O_CLOEXEC", 0)
+                        | getattr(os, "O_NOFOLLOW", 0)
+                        | getattr(os, "O_DIRECTORY", 0),
+                    )
+                    try:
+                        opened = os.fstat(directory_descriptor)
+                        if (opened.st_dev, opened.st_ino) != (
+                            metadata.st_dev,
+                            metadata.st_ino,
+                        ):
+                            raise SnapshotCacheError(
+                                "snapshot cache directory identity changed",
+                                failure_code="cache_directory_race",
+                            )
+                        if not _freebsd_acl_fd_is_trivial(directory_descriptor):
+                            raise SnapshotCacheError(
+                                "snapshot cache directory ACL is not approved",
+                                failure_code="cache_directory_policy",
+                            )
+                        os.fchmod(directory_descriptor, target_mode)
+                        opened = os.fstat(directory_descriptor)
+                        if (
+                            opened.st_uid != os.geteuid()
+                            or opened.st_gid != authorized_gid
+                            or stat.S_IMODE(opened.st_mode) != target_mode
+                            or not _freebsd_acl_fd_is_trivial(directory_descriptor)
+                        ):
+                            raise SnapshotCacheError(
+                                "snapshot cache directory descriptor is not approved",
+                                failure_code="cache_directory_policy",
+                            )
+                    finally:
+                        os.close(directory_descriptor)
             except OSError as exc:
-                raise SnapshotCacheError("snapshot cache permissions could not be applied") from exc
-            self._metadata(
+                raise SnapshotCacheError(
+                    "snapshot cache permissions could not be applied",
+                    failure_code="cache_directory_create",
+                ) from exc
+            metadata = self._metadata(
                 self.path.parent,
                 directory=True,
-                allowed_modes={GROUP_DIRECTORY_MODE},
+                allowed_modes={target_mode},
                 authorized_gid=authorized_gid,
             )
+            if (metadata.st_dev, metadata.st_ino) != (
+                opened.st_dev,
+                opened.st_ino,
+            ):
+                raise SnapshotCacheError(
+                    "snapshot cache directory identity changed",
+                    failure_code="cache_directory_race",
+                )
         return authorized_gid, metadata
 
     def _file_metadata(self, *, authorized_gid: int | None):
@@ -492,12 +774,20 @@ class FileSnapshotStorage:
             raise SnapshotCacheError("snapshot cache could not be read") from exc
 
     def save(self, snapshot: CalendarSnapshot) -> None:
-        encoded = encode_snapshot(snapshot)
+        try:
+            encoded = encode_snapshot(snapshot)
+        except Exception as exc:
+            raise SnapshotCacheError(
+                "snapshot cache could not be serialized",
+                failure_code="serialization",
+            ) from exc
         temporary_path = None
         descriptor = None
         replaced = False
+        failure_code = "cache_directory_policy"
         try:
-            authorized_gid, _directory_metadata = self._validate_directory(migrate=True)
+            authorized_gid, directory_metadata = self._validate_directory(create=True)
+            failure_code = "temporary_file"
             descriptor, temporary_name = tempfile.mkstemp(
                 dir=self.path.parent,
                 prefix=f".{self.path.name}.",
@@ -510,17 +800,20 @@ class FileSnapshotStorage:
                 allowed_modes={OWNER_FILE_MODE},
                 authorized_gid=authorized_gid,
             )
-            target_mode = (
-                GROUP_FILE_MODE if authorized_gid is not None else OWNER_FILE_MODE
-            )
+            target_mode = GROUP_FILE_MODE if (
+                authorized_gid is not None
+                and stat.S_IMODE(directory_metadata.st_mode) == GROUP_DIRECTORY_MODE
+            ) else OWNER_FILE_MODE
             if hasattr(os, "fchmod"):
                 os.fchmod(descriptor, target_mode)
             else:
                 os.chmod(temporary_path, target_mode)
+            failure_code = "write_fsync"
             with os.fdopen(descriptor, "wb", closefd=False) as stream:
                 stream.write(encoded)
                 stream.flush()
                 os.fsync(stream.fileno())
+            failure_code = "temporary_file"
             self._descriptor_metadata(
                 descriptor,
                 temporary_path,
@@ -529,11 +822,14 @@ class FileSnapshotStorage:
             )
             os.close(descriptor)
             descriptor = None
+            failure_code = "atomic_replace"
             os.replace(temporary_path, self.path)
             temporary_path = None
             replaced = True
+            failure_code = "post_replace_validation"
             metadata = self._file_metadata(authorized_gid=authorized_gid)
             if os.name != "nt":
+                failure_code = "directory_fsync"
                 directory_descriptor = os.open(
                     self.path.parent,
                     os.O_RDONLY
@@ -546,12 +842,18 @@ class FileSnapshotStorage:
                     os.close(directory_descriptor)
             self.last_verified_save_at = self._timestamp(metadata)
         except (OSError, SnapshotCacheError) as exc:
+            if isinstance(exc, SnapshotCacheError):
+                failure_code = (
+                    exc.failure_code
+                    if exc.failure_code != "unclassified"
+                    else failure_code
+                )
             message = (
                 "snapshot cache post-replacement validation failed"
                 if replaced
                 else "snapshot cache could not be written"
             )
-            raise SnapshotCacheError(message) from exc
+            raise SnapshotCacheError(message, failure_code=failure_code) from exc
         finally:
             if descriptor is not None:
                 try:

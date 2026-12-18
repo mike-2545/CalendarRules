@@ -58,6 +58,7 @@ class PeriodicPreviewSummary:
     last_successful_sync_at: datetime | None = None
     schedule_trusted: bool = False
     persistence_status: str = "not_attempted"
+    persistence_failure_code: str | None = None
     last_verified_persistent_save_at: datetime | None = None
     next_refresh_at: datetime | None = None
     manual_refresh_pending: bool = False
@@ -400,6 +401,7 @@ class ReadOnlyOAuthEventPreview(ReadOnlyOAuthDiscoveryProbe):
                 last_successful_sync_at=last_sync,
                 schedule_trusted=tick.schedule_trusted,
                 persistence_status=tick.persistence_status,
+                persistence_failure_code=tick.persistence_failure_code,
                 last_verified_persistent_save_at=tick.last_verified_persistent_save_at,
                 next_refresh_at=tick.next_refresh_at,
             )
@@ -423,6 +425,7 @@ class ReadOnlyOAuthEventPreview(ReadOnlyOAuthDiscoveryProbe):
                 last_successful_sync_at=last_sync,
                 schedule_trusted=False,
                 persistence_status=tick.persistence_status,
+                persistence_failure_code=tick.persistence_failure_code,
                 last_verified_persistent_save_at=tick.last_verified_persistent_save_at,
                 next_refresh_at=tick.next_refresh_at,
                 activity=activity,
@@ -470,6 +473,7 @@ class ReadOnlyOAuthEventPreview(ReadOnlyOAuthDiscoveryProbe):
             last_successful_sync_at=last_sync,
             schedule_trusted=True,
             persistence_status=tick.persistence_status,
+            persistence_failure_code=tick.persistence_failure_code,
             last_verified_persistent_save_at=tick.last_verified_persistent_save_at,
             next_refresh_at=tick.next_refresh_at,
             activity=activity,

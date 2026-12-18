@@ -11,7 +11,10 @@ from .config_identity import configuration_fingerprint
 from .evaluator import rules_require_location_data, validate_event_time
 from .models import CalendarConfig, CalendarSnapshot, SnapshotStatus
 from .preview import PreviewResult, preview_snapshot
-from .snapshot_store import SnapshotStorage
+from .snapshot_store import (
+    PERSISTENCE_FAILURE_CODES,
+    SnapshotStorage,
+)
 from .validation import ConfigurationError
 
 
@@ -84,6 +87,7 @@ class ScheduleTick:
     warning: Optional[str] = None
     schedule_trusted: bool = False
     persistence_status: str = "not_attempted"
+    persistence_failure_code: str | None = None
     last_verified_persistent_save_at: datetime | None = None
 
 
@@ -122,6 +126,7 @@ class CachedScheduleEngine:
         self.persistence_status = (
             "not_attempted" if storage is not None else "not_configured"
         )
+        self.persistence_failure_code: str | None = None
         self.last_verified_persistent_save_at: datetime | None = None
 
     @property
@@ -150,6 +155,7 @@ class CachedScheduleEngine:
         self.persistence_status = (
             "not_attempted" if self.storage is not None else "not_configured"
         )
+        self.persistence_failure_code = None
 
     def reconfigure(
         self,
@@ -179,6 +185,7 @@ class CachedScheduleEngine:
             self.persistence_status = (
                 "not_attempted" if self.storage is not None else "not_configured"
             )
+            self.persistence_failure_code = None
             self.last_warning = (
                 "calendar configuration changed; a complete snapshot is required"
             )
@@ -216,9 +223,13 @@ class CachedScheduleEngine:
             return False
         try:
             restored = self.storage.load()
-        except Exception:
+        except Exception as exc:
             self.last_warning = "cached calendar snapshot could not be loaded"
             self.persistence_status = "failed"
+            code = getattr(exc, "failure_code", None)
+            self.persistence_failure_code = (
+                code if code in PERSISTENCE_FAILURE_CODES else "restore_validation"
+            )
             return False
         if restored is None:
             self.persistence_status = "missing"
@@ -244,6 +255,7 @@ class CachedScheduleEngine:
             return False
         self._snapshot = restored
         self.persistence_status = "restored"
+        self.persistence_failure_code = None
         candidate = getattr(self.storage, "last_verified_save_at", None)
         if isinstance(candidate, datetime) and candidate.tzinfo is not None:
             self.last_verified_persistent_save_at = candidate
@@ -275,13 +287,19 @@ class CachedScheduleEngine:
         self._next_refresh_at = now + self.policy.refresh_interval
         if self.storage is None:
             self.persistence_status = "not_configured"
+            self.persistence_failure_code = None
             return True, None
         try:
             self.storage.save(candidate)
-        except Exception:
+        except Exception as exc:
             self.persistence_status = "memory_only"
+            code = getattr(exc, "failure_code", None)
+            self.persistence_failure_code = (
+                code if code in PERSISTENCE_FAILURE_CODES else "unclassified"
+            )
             return True, "trusted snapshot is in memory but could not be persisted"
         self.persistence_status = "saved"
+        self.persistence_failure_code = None
         saved_at = getattr(self.storage, "last_verified_save_at", None)
         self.last_verified_persistent_save_at = (
             saved_at
@@ -330,6 +348,7 @@ class CachedScheduleEngine:
                 warning=warning,
                 schedule_trusted=bool(preview and preview.trusted),
                 persistence_status=self.persistence_status,
+                persistence_failure_code=self.persistence_failure_code,
                 last_verified_persistent_save_at=self.last_verified_persistent_save_at,
             )
 
@@ -374,5 +393,6 @@ class CachedScheduleEngine:
             warning=warning,
             schedule_trusted=bool(preview and preview.trusted),
             persistence_status=self.persistence_status,
+            persistence_failure_code=self.persistence_failure_code,
             last_verified_persistent_save_at=self.last_verified_persistent_save_at,
         )

@@ -112,7 +112,7 @@ def test_metadata_requests_owner_approved_iox_access():
     assert plugin["enableOAUTH2"] is True
     assert plugin["enableDiscovery"] is False
     assert plugin["shortPoll"] == 60
-    assert plugin["version"] == "0.4.16"
+    assert plugin["version"] == "0.4.17"
     assert "customParams" not in plugin
     assert "oauthParams" not in plugin
     assert "hardwareConfig" not in plugin
@@ -122,8 +122,8 @@ def test_runtime_and_plugin_metadata_versions_match():
     metadata = json.loads((PLUGIN / "eisy_google_calendar.iox_plugin.json").read_text())
     main_source = (PLUGIN / "main.py").read_text()
 
-    assert metadata["plugin"]["version"] == "0.4.16"
-    assert 'polyglot.start({"version": "0.4.16", "requestId": False})' in main_source
+    assert metadata["plugin"]["version"] == "0.4.17"
+    assert 'polyglot.start({"version": "0.4.17", "requestId": False})' in main_source
     assert metadata["plugin"]["profileVersion"] == "3.1.0"
     assert (PLUGIN / "profile/version.txt").read_text().strip() == "1.3.0"
 
@@ -810,7 +810,7 @@ def test_launcher_constructs_controller_before_start(monkeypatch):
 
     assert events == [
         ("controller", fake_poly),
-        ("start", {"version": "0.4.16", "requestId": False}),
+        ("start", {"version": "0.4.17", "requestId": False}),
         "ready",
         "updateProfile",
         "register_node",
@@ -1351,6 +1351,7 @@ def test_persistence_health_is_reported_separately_from_google_and_memory(contro
                 ),
                 schedule_trusted=True,
                 persistence_status="memory_only",
+                persistence_failure_code="managed_root_policy",
                 last_verified_persistent_save_at=datetime(
                     2026, 11, 15, 3, 42, 7, tzinfo=timezone.utc
                 ),
@@ -1373,6 +1374,7 @@ def test_persistence_health_is_reported_separately_from_google_and_memory(contro
     assert probe.getDriver("GV1") == 0
     assert "trusted in memory" in poly.Notices["google_auth"]
     assert "only in memory" in poly.Notices["calendar_cache"]
+    assert "persistent-root validation" in poly.Notices["calendar_cache"]
     assert "Nov 14, 2026, 10:42:07 PM EST" in poly.Notices["calendar_cache"]
     assert "Dec 16, 2026, 1:00:00 PM EST" in poly.Notices["calendar_refresh"]
     assert "PRIVATE" not in str(poly.Notices)

@@ -12,6 +12,7 @@ import udi_interface
 
 from eisy_google_calendar.activity import ActivityResult, format_activity_notices
 from eisy_google_calendar.config_identity import configuration_fingerprint
+from eisy_google_calendar.snapshot_store import PERSISTENCE_FAILURE_CODES
 from eisy_google_calendar.ui_configuration import (
     UiConfiguration,
     load_typed_configuration,
@@ -61,6 +62,22 @@ PERSISTENCE_STATUSES = {
     "saved",
     "memory_only",
     "failed",
+}
+PERSISTENCE_FAILURE_LABELS = {
+    "serialization": "snapshot serialization",
+    "managed_root_create": "persistent-root creation",
+    "managed_root_policy": "persistent-root validation",
+    "managed_root_race": "persistent-root identity validation",
+    "cache_directory_create": "cache-directory creation",
+    "cache_directory_policy": "cache-directory validation",
+    "cache_directory_race": "cache-directory identity validation",
+    "temporary_file": "temporary-file validation",
+    "write_fsync": "durable cache write",
+    "atomic_replace": "atomic cache replacement",
+    "post_replace_validation": "replacement validation",
+    "directory_fsync": "directory durability",
+    "restore_validation": "cache restoration",
+    "unclassified": "unclassified persistence operation",
 }
 IOX_DRIVER_VALUES = {
     "ready": 0,
@@ -136,6 +153,7 @@ class CalendarController(udi_interface.Node):
         self.cache_status = "unavailable"
         self.schedule_trusted = False
         self.persistence_status = "not_attempted"
+        self.persistence_failure_code: str | None = None
         self.refresh_status = "idle"
         self.events_evaluated = 0
         self.targets_desired_on = 0
@@ -144,7 +162,7 @@ class CalendarController(udi_interface.Node):
         )
         self.last_successful_sync_at: datetime | None = None
         self.last_verified_persistent_save_at: datetime | None = None
-        self._last_logged_persistence_status: str | None = None
+        self._last_logged_persistence_state: tuple[str, str | None] | None = None
         self._manual_refresh_pending = False
         self.config_received = False
         self.custom_params_received = False
@@ -909,6 +927,16 @@ class CalendarController(udi_interface.Node):
         if isinstance(saved_at, datetime) and saved_at.tzinfo is not None:
             self.last_verified_persistent_save_at = saved_at.astimezone(timezone.utc)
         self.persistence_status = status
+        failure_code = getattr(outcome, "persistence_failure_code", None)
+        self.persistence_failure_code = (
+            failure_code if failure_code in PERSISTENCE_FAILURE_CODES else None
+        )
+        failure_notice = (
+            " Failure category: "
+            f"{PERSISTENCE_FAILURE_LABELS[self.persistence_failure_code]}."
+            if self.persistence_failure_code is not None
+            else ""
+        )
         verified = self._format_local_time(
             self.last_verified_persistent_save_at,
             "Last verified persistent cache save",
@@ -927,23 +955,28 @@ class CalendarController(udi_interface.Node):
                 "calendar_cache",
                 "Google refresh succeeded, but the trusted schedule is available "
                 "only in memory. A restart may require another successful Google "
-                f"refresh. {verified}",
+                f"refresh.{failure_notice} {verified}",
             )
         else:
             self._set_cache_status("unavailable")
             self._notice(
                 "calendar_cache",
                 "Persistent calendar cache is unavailable. The current in-memory "
-                f"schedule is reported separately. {verified}",
+                f"schedule is reported separately.{failure_notice} {verified}",
             )
-        if status != self._last_logged_persistence_status:
+        persistence_state = (status, self.persistence_failure_code)
+        if persistence_state != self._last_logged_persistence_state:
             if status == "memory_only":
                 LOGGER.warning(
-                    "Calendar cache persistence failed; trusted schedule remains in memory"
+                    "Calendar cache persistence failed at %s; trusted schedule remains in memory",
+                    self.persistence_failure_code or "unclassified",
                 )
             elif status == "failed":
-                LOGGER.warning("Calendar cache validation or restoration failed")
-            self._last_logged_persistence_status = status
+                LOGGER.warning(
+                    "Calendar cache validation or restoration failed at %s",
+                    self.persistence_failure_code or "unclassified",
+                )
+            self._last_logged_persistence_state = persistence_state
 
     @property
     def minute_poll_verified(self) -> bool:

@@ -10,7 +10,7 @@ from eisy_google_calendar.cached_schedule import (
     SchedulePolicy,
 )
 from eisy_google_calendar.models import CalendarConfig, Rule, SnapshotStatus
-from eisy_google_calendar.snapshot_store import FileSnapshotStorage
+from eisy_google_calendar.snapshot_store import FileSnapshotStorage, SnapshotCacheError
 from eisy_google_calendar.validation import ConfigurationError
 
 
@@ -88,7 +88,10 @@ class MemoryStorage:
 
 class FailingSaveStorage(MemoryStorage):
     def save(self, snapshot):
-        raise OSError("PRIVATE CACHE PATH AND CONTENT")
+        raise SnapshotCacheError(
+            "PRIVATE CACHE PATH AND CONTENT",
+            failure_code="managed_root_policy",
+        )
 
 
 def engine(clock, provider, *, policy=None, storage=None, rules=(), calendars=("synthetic",)):
@@ -184,6 +187,7 @@ def test_successful_refresh_reports_trusted_memory_when_persistence_fails():
     assert result.refresh_succeeded is True
     assert result.schedule_trusted is True
     assert result.persistence_status == "memory_only"
+    assert result.persistence_failure_code == "managed_root_policy"
     assert result.last_verified_persistent_save_at is None
     assert result.preview is not None and result.preview.source_event_count == 1
     assert result.warning == "trusted snapshot is in memory but could not be persisted"
