@@ -45,6 +45,16 @@ class FakeSdkOAuth:
         return self.token
 
 
+class FailingSnapshotStorage:
+    last_verified_save_at = None
+
+    def load(self):
+        return None
+
+    def save(self, _snapshot):
+        raise OSError("PRIVATE CACHE FAILURE")
+
+
 def configuration(*calendars):
     return load_typed_configuration({
         "timezone": "America/New_York",
@@ -344,6 +354,30 @@ def test_periodic_schedule_refreshes_immediately_then_evaluates_cached_each_minu
     assert periodic.refresh_attempted is True
     assert periodic.refresh_succeeded is True
     assert len(calls) == 2
+
+
+def test_periodic_summary_separates_trusted_memory_from_failed_persistence():
+    calls = []
+    probe = ReadOnlyOAuthEventPreview(
+        FakeSdkOAuth(),
+        safe_logging=lambda: True,
+        clock=lambda: NOW,
+        fetch_events_factory=fake_factory(
+            [{"items": [timed("PRIVATE_EVENT", "Workshop")]}],
+            calls,
+        ),
+        snapshot_storage=FailingSnapshotStorage(),
+    )
+    configure_auth(probe)
+
+    result = probe.schedule_tick(configuration())
+
+    assert result.status == "ready"
+    assert result.refresh_succeeded is True
+    assert result.schedule_trusted is True
+    assert result.persistence_status == "memory_only"
+    assert result.last_verified_persistent_save_at is None
+    assert "PRIVATE" not in repr(result)
 
 
 def test_periodic_google_failure_retains_trusted_on_state_without_private_data():

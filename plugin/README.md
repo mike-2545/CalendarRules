@@ -1,6 +1,6 @@
 # CalendarRules native eisy-ui plugin
 
-This directory contains the standalone v0.4.15 eisy-ui maintenance candidate. The store archive builder places the tracked contents of `plugin/` at the ZIP root and adds `LICENSE` and its package manifest. The production store remains on v0.4.14 until this candidate is reviewed, accepted and explicitly published.
+This directory contains the standalone v0.4.17 eisy-ui maintenance candidate. The store archive builder places the tracked contents of `plugin/` at the ZIP root and adds `LICENSE` and its package manifest. Public store settings remain unchanged until this candidate is reviewed, accepted and explicitly published.
 
 CalendarRules maps selected Google Calendar events by **title or location** into 0/1 values for **existing IoX type-2 state variables**, with signed timing offsets, recurring-event evaluation and overlap reconciliation. The owner decides how their own ISY programs use those variables; this is not an HVAC or access-control application.
 

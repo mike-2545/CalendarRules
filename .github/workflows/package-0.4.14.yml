@@ -1,17 +1,7 @@
 name: Package CalendarRules 0.4.14 guarded startup update
 on:
-  pull_request:
-    paths:
-      - .github/workflows/package-0.4.14.yml
-      - plugin/**
-      - src/**
-      - tests/**
-      - scripts/**
-      - CHANGELOG.md
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/package-0.4.14.yml
+  # Historical package recipe retained for reproducibility. Run only by an
+  # explicit operator request; current PRs, merges and tags must not rebuild it.
   workflow_dispatch:
 
 permissions:

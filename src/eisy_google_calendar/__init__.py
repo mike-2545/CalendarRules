@@ -48,6 +48,7 @@ from .preview import (
 from .snapshot_store import (
     CACHE_VERSION,
     FileSnapshotStorage,
+    PERSISTENCE_FAILURE_CODES,
     SnapshotCacheError,
     decode_snapshot,
     encode_snapshot,
@@ -104,6 +105,7 @@ __all__ = [
     "MIN_OFFSET_MINUTES",
     "OAuthConfiguration",
     "OAuthState",
+    "PERSISTENCE_FAILURE_CODES",
     "preview_google_responses",
     "preview_snapshot",
     "PreviewResult",

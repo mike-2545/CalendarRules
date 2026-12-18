@@ -326,7 +326,10 @@ def _build_native_readonly_preview(plugin_directory: Path, polyglot):
         udi_interface.OAuth(polyglot),
         safe_logging=safe_logging,
         trusted_state_consumer=writer,
-        snapshot_storage=FileSnapshotStorage(plugin_directory / NATIVE_CACHE_FILE),
+        snapshot_storage=FileSnapshotStorage(
+            plugin_directory / NATIVE_CACHE_FILE,
+            group_managed_root=plugin_directory / "persist",
+        ),
     )
     preview.write_gate = write_gate
     preview.iox_read_only_probe = probe
@@ -374,7 +377,7 @@ def main() -> None:
     if read_only_probe is not None:
         controller_kwargs["iox_read_only_probe"] = read_only_probe
     controller = CalendarController(polyglot, **controller_kwargs)
-    polyglot.start({"version": "0.4.15", "requestId": False})
+    polyglot.start({"version": "0.4.17", "requestId": False})
     polyglot.ready()
     _publish_static_profile(polyglot)
     controller.register_node()

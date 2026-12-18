@@ -17,6 +17,10 @@ from typing import Any, Callable, Mapping
 from eisy_google_calendar.activity import ActivityResult, calculate_activity
 from eisy_google_calendar.calendar_api import FetchPage, fetch_snapshot
 from eisy_google_calendar.cached_schedule import CachedScheduleEngine
+from eisy_google_calendar.event_diagnostics import (
+    EventDiagnosticReport,
+    diagnose_snapshot,
+)
 from eisy_google_calendar.google_events_http import GoogleEventsHttp
 from eisy_google_calendar.models import SnapshotStatus
 from eisy_google_calendar.preview import preview_snapshot
@@ -52,6 +56,10 @@ class PeriodicPreviewSummary:
     total_variable_count: int = 0
     write_status: str = "disabled"
     last_successful_sync_at: datetime | None = None
+    schedule_trusted: bool = False
+    persistence_status: str = "not_attempted"
+    persistence_failure_code: str | None = None
+    last_verified_persistent_save_at: datetime | None = None
     next_refresh_at: datetime | None = None
     manual_refresh_pending: bool = False
     # Titles are private owner-facing data. Keep them out of dataclass reprs so
@@ -391,6 +399,10 @@ class ReadOnlyOAuthEventPreview(ReadOnlyOAuthDiscoveryProbe):
                 refresh_attempted=tick.refresh_attempted,
                 refresh_succeeded=tick.refresh_succeeded,
                 last_successful_sync_at=last_sync,
+                schedule_trusted=tick.schedule_trusted,
+                persistence_status=tick.persistence_status,
+                persistence_failure_code=tick.persistence_failure_code,
+                last_verified_persistent_save_at=tick.last_verified_persistent_save_at,
                 next_refresh_at=tick.next_refresh_at,
             )
         if not tick.preview.trusted:
@@ -411,6 +423,10 @@ class ReadOnlyOAuthEventPreview(ReadOnlyOAuthDiscoveryProbe):
                 refresh_succeeded=tick.refresh_succeeded,
                 evaluated=True,
                 last_successful_sync_at=last_sync,
+                schedule_trusted=False,
+                persistence_status=tick.persistence_status,
+                persistence_failure_code=tick.persistence_failure_code,
+                last_verified_persistent_save_at=tick.last_verified_persistent_save_at,
                 next_refresh_at=tick.next_refresh_at,
                 activity=activity,
             )
@@ -455,6 +471,32 @@ class ReadOnlyOAuthEventPreview(ReadOnlyOAuthDiscoveryProbe):
             total_variable_count=len(tick.preview.desired_states),
             write_status=write_status,
             last_successful_sync_at=last_sync,
+            schedule_trusted=True,
+            persistence_status=tick.persistence_status,
+            persistence_failure_code=tick.persistence_failure_code,
+            last_verified_persistent_save_at=tick.last_verified_persistent_save_at,
             next_refresh_at=tick.next_refresh_at,
             activity=activity,
         )
+
+    def event_diagnostics(
+        self, configuration: UiConfiguration | None
+    ) -> EventDiagnosticReport:
+        """Inspect only the current in-memory snapshot; never fetch or write."""
+
+        if not isinstance(configuration, UiConfiguration):
+            return EventDiagnosticReport("unavailable")
+        try:
+            with self._schedule_lock:
+                snapshot = (
+                    None if self._schedule_engine is None
+                    else self._schedule_engine.snapshot
+                )
+                return diagnose_snapshot(
+                    configuration.calendar,
+                    snapshot,
+                    show_titles=configuration.show_event_titles,
+                    limit=configuration.upcoming_event_limit,
+                )
+        except Exception:
+            return EventDiagnosticReport("unavailable")

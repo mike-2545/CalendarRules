@@ -12,6 +12,7 @@ import udi_interface
 
 from eisy_google_calendar.activity import ActivityResult, format_activity_notices
 from eisy_google_calendar.config_identity import configuration_fingerprint
+from eisy_google_calendar.snapshot_store import PERSISTENCE_FAILURE_CODES
 from eisy_google_calendar.ui_configuration import (
     UiConfiguration,
     load_typed_configuration,
@@ -53,6 +54,31 @@ CACHE_DRIVER_VALUES = {
     "untrusted": 0,
     "trusted": 1,
 }
+PERSISTENCE_STATUSES = {
+    "not_configured",
+    "not_attempted",
+    "missing",
+    "restored",
+    "saved",
+    "memory_only",
+    "failed",
+}
+PERSISTENCE_FAILURE_LABELS = {
+    "serialization": "snapshot serialization",
+    "managed_root_create": "persistent-root creation",
+    "managed_root_policy": "persistent-root validation",
+    "managed_root_race": "persistent-root identity validation",
+    "cache_directory_create": "cache-directory creation",
+    "cache_directory_policy": "cache-directory validation",
+    "cache_directory_race": "cache-directory identity validation",
+    "temporary_file": "temporary-file validation",
+    "write_fsync": "durable cache write",
+    "atomic_replace": "atomic cache replacement",
+    "post_replace_validation": "replacement validation",
+    "directory_fsync": "directory durability",
+    "restore_validation": "cache restoration",
+    "unclassified": "unclassified persistence operation",
+}
 IOX_DRIVER_VALUES = {
     "ready": 0,
     "inactive": 1,
@@ -66,6 +92,10 @@ ACTIVITY_NOTICE_KEYS = (
     "calendar_activity",
     "calendar_activity_active",
     *(f"calendar_activity_upcoming_{index:02d}" for index in range(1, 11)),
+)
+EVENT_DIAGNOSTIC_NOTICE_KEYS = (
+    "calendar_event_diagnostics",
+    *(f"calendar_event_diagnostic_{index:02d}" for index in range(1, 11)),
 )
 
 
@@ -121,6 +151,9 @@ class CalendarController(udi_interface.Node):
         )
         self.configuration_status = "not_configured"
         self.cache_status = "unavailable"
+        self.schedule_trusted = False
+        self.persistence_status = "not_attempted"
+        self.persistence_failure_code: str | None = None
         self.refresh_status = "idle"
         self.events_evaluated = 0
         self.targets_desired_on = 0
@@ -128,6 +161,8 @@ class CalendarController(udi_interface.Node):
             "pending" if iox_read_only_probe is not None else "unauthorized"
         )
         self.last_successful_sync_at: datetime | None = None
+        self.last_verified_persistent_save_at: datetime | None = None
+        self._last_logged_persistence_state: tuple[str, str | None] | None = None
         self._manual_refresh_pending = False
         self.config_received = False
         self.custom_params_received = False
@@ -430,6 +465,12 @@ class CalendarController(udi_interface.Node):
         sync_time = getattr(outcome, "last_successful_sync_at", None)
         if isinstance(sync_time, datetime) and sync_time.tzinfo is not None:
             self.last_successful_sync_at = sync_time.astimezone(timezone.utc)
+        explicit_persistence = (
+            outcome is not None
+            and getattr(outcome, "persistence_status", None) in PERSISTENCE_STATUSES
+        )
+        if explicit_persistence:
+            self._update_persistence_health(outcome)
 
         if status in ("pending", "cancelled"):
             if self._manual_refresh_pending or bool(
@@ -454,7 +495,11 @@ class CalendarController(udi_interface.Node):
             if valid_counts:
                 write_status = getattr(outcome, "write_status", "disabled")
                 self.google_auth_status = "schedule_ready"
-                self._set_cache_status("trusted")
+                self.schedule_trusted = bool(
+                    getattr(outcome, "schedule_trusted", True)
+                )
+                if not explicit_persistence:
+                    self._update_persistence_health(outcome)
                 self._set_evaluation_counts(events, active)
                 refresh = (
                     "refresh succeeded"
@@ -466,6 +511,7 @@ class CalendarController(udi_interface.Node):
                 message = (
                     f"Calendar schedule {refresh}: {events} events checked; "
                     f"{active} of {total} state variables should be ON. "
+                    "The current schedule is trusted in memory. "
                     + (
                         "IoX state verified without a change."
                         if write_status == "noop"
@@ -505,7 +551,9 @@ class CalendarController(udi_interface.Node):
             status = "untrusted"
 
         self.google_auth_status = "schedule_unavailable"
-        self._set_cache_status("unavailable")
+        self.schedule_trusted = False
+        if self.persistence_status not in {"saved", "restored"}:
+            self._set_cache_status("unavailable")
         self._set_evaluation_counts(0, 0)
         messages = {
             "blocked_logging": "Calendar schedule blocked: log level must be Info or higher.",
@@ -741,33 +789,194 @@ class CalendarController(udi_interface.Node):
         LOGGER.info("Read-only Google Calendar refresh requested")
         return True
 
+    def inspect_events(self, _command: Any = None) -> bool:
+        """Publish a bounded diagnostic from memory without fetching or writing."""
+
+        for key in EVENT_DIAGNOSTIC_NOTICE_KEYS:
+            self.poly.Notices.delete(key)
+        inspect = getattr(self.oauth_bridge, "event_diagnostics", None)
+        if not callable(inspect) or self.active_configuration is None:
+            self._notice(
+                "calendar_event_diagnostics",
+                "In-memory event diagnostics are unavailable.",
+            )
+            return False
+        try:
+            report = inspect(self.active_configuration)
+            rows = getattr(report, "events", ())
+            count = getattr(report, "event_count", None)
+            fetched_at = getattr(report, "fetched_at", None)
+            if (
+                getattr(report, "status", None) != "available"
+                or type(count) is not int
+                or not 0 <= count <= MAX_STATUS_COUNT
+                or not isinstance(rows, tuple)
+                or len(rows) > self.active_configuration.upcoming_event_limit
+                or not isinstance(fetched_at, datetime)
+                or fetched_at.tzinfo is None
+            ):
+                raise ValueError
+            messages: list[str] = []
+            for row in rows:
+                source = getattr(row, "calendar_source", None)
+                start = getattr(row, "start", None)
+                end = getattr(row, "end", None)
+                all_day = getattr(row, "all_day", None)
+                cancelled = getattr(row, "cancelled", None)
+                duplicates = getattr(row, "duplicate_count", None)
+                title = getattr(row, "title", None)
+                if (
+                    not isinstance(source, str)
+                    or not source.startswith("Calendar ")
+                    or not source.removeprefix("Calendar ").isdigit()
+                    or not isinstance(start, datetime)
+                    or start.tzinfo is None
+                    or not isinstance(end, datetime)
+                    or end.tzinfo is None
+                    or type(all_day) is not bool
+                    or type(cancelled) is not bool
+                    or type(duplicates) is not int
+                    or not 1 <= duplicates <= MAX_STATUS_COUNT
+                    or (
+                        title is not None
+                        and (
+                            not self.active_configuration.show_event_titles
+                            or not isinstance(title, str)
+                            or not 1 <= len(title) <= 80
+                        )
+                    )
+                ):
+                    raise ValueError
+                flags = ["all-day" if all_day else "timed"]
+                if cancelled:
+                    flags.append("cancelled")
+                if duplicates > 1:
+                    flags.append(f"duplicate group of {duplicates}")
+                title_text = f" — {title}" if title is not None else ""
+                messages.append(
+                    f"{source}: {self._format_diagnostic_time(start)} to "
+                    f"{self._format_diagnostic_time(end)} ({', '.join(flags)})"
+                    f"{title_text}"
+                )
+        except Exception:
+            self._notice(
+                "calendar_event_diagnostics",
+                "In-memory event diagnostics could not be validated.",
+            )
+            return False
+
+        suffix = " Display is limited." if getattr(report, "truncated", False) else ""
+        self._notice(
+            "calendar_event_diagnostics",
+            f"Current trusted memory contains {count} events. "
+            f"{self._format_local_time(fetched_at, 'Google snapshot fetched')}"
+            f"{suffix}",
+        )
+        for index, message in enumerate(messages, start=1):
+            self._notice(f"calendar_event_diagnostic_{index:02d}", message)
+        return True
+
     def _refresh_notice(self, message: str) -> None:
         """Publish fixed status text plus a sanitized local synchronization time."""
 
-        if self.last_successful_sync_at is None:
-            suffix = "Last successful Google sync: not available."
-        else:
-            timezone_name = "UTC"
-            if self.active_configuration is not None:
-                timezone_name = self.active_configuration.calendar.timezone
-            try:
-                display_zone = ZoneInfo(timezone_name)
-            except (ZoneInfoNotFoundError, TypeError, ValueError):
-                # Active configuration is normally already validated. Keep a
-                # deterministic, sanitized fallback if state is incomplete or
-                # unexpectedly incompatible; never echo a raw timezone value.
-                display_zone = timezone.utc
-            local_time = self.last_successful_sync_at.astimezone(display_zone)
-            hour = local_time.hour % 12 or 12
-            meridiem = "AM" if local_time.hour < 12 else "PM"
-            zone_label = local_time.tzname() or "UTC"
-            suffix = (
-                "Last successful Google sync: "
-                f"{MONTH_ABBREVIATIONS[local_time.month]} {local_time.day}, "
-                f"{local_time.year}, {hour}:{local_time:%M:%S} "
-                f"{meridiem} {zone_label}."
-            )
+        suffix = self._format_local_time(
+            self.last_successful_sync_at,
+            "Last successful Google sync",
+        )
         self._notice("calendar_refresh", f"{message} {suffix}")
+
+    def _format_local_time(self, value: datetime | None, label: str) -> str:
+        if value is None:
+            return f"{label}: not available."
+        timezone_name = "UTC"
+        if self.active_configuration is not None:
+            timezone_name = self.active_configuration.calendar.timezone
+        try:
+            display_zone = ZoneInfo(timezone_name)
+        except (ZoneInfoNotFoundError, TypeError, ValueError):
+            display_zone = timezone.utc
+        local_time = value.astimezone(display_zone)
+        hour = local_time.hour % 12 or 12
+        meridiem = "AM" if local_time.hour < 12 else "PM"
+        zone_label = local_time.tzname() or "UTC"
+        return (
+            f"{label}: {MONTH_ABBREVIATIONS[local_time.month]} "
+            f"{local_time.day}, {local_time.year}, {hour}:{local_time:%M:%S} "
+            f"{meridiem} {zone_label}."
+        )
+
+    def _format_diagnostic_time(self, value: datetime) -> str:
+        timezone_name = self.active_configuration.calendar.timezone
+        try:
+            display_zone = ZoneInfo(timezone_name)
+        except (ZoneInfoNotFoundError, TypeError, ValueError):
+            display_zone = timezone.utc
+        local_time = value.astimezone(display_zone)
+        zone_label = local_time.tzname() or "UTC"
+        return f"{local_time:%Y-%m-%d %H:%M} {zone_label}"
+
+    def _update_persistence_health(self, outcome: Any) -> None:
+        status = getattr(outcome, "persistence_status", None)
+        if status not in PERSISTENCE_STATUSES:
+            status = (
+                "saved"
+                if getattr(outcome, "refresh_succeeded", None) is True
+                else "restored"
+            )
+        saved_at = getattr(outcome, "last_verified_persistent_save_at", None)
+        if isinstance(saved_at, datetime) and saved_at.tzinfo is not None:
+            self.last_verified_persistent_save_at = saved_at.astimezone(timezone.utc)
+        self.persistence_status = status
+        failure_code = getattr(outcome, "persistence_failure_code", None)
+        self.persistence_failure_code = (
+            failure_code if failure_code in PERSISTENCE_FAILURE_CODES else None
+        )
+        failure_notice = (
+            " Failure category: "
+            f"{PERSISTENCE_FAILURE_LABELS[self.persistence_failure_code]}."
+            if self.persistence_failure_code is not None
+            else ""
+        )
+        verified = self._format_local_time(
+            self.last_verified_persistent_save_at,
+            "Last verified persistent cache save",
+        )
+        if status in {"saved", "restored"}:
+            self._set_cache_status("trusted")
+            prefix = (
+                "Persistent calendar cache saved and verified."
+                if status == "saved"
+                else "Trusted schedule restored from persistent cache."
+            )
+            self._notice("calendar_cache", f"{prefix} {verified}")
+        elif status == "memory_only":
+            self._set_cache_status("unavailable")
+            self._notice(
+                "calendar_cache",
+                "Google refresh succeeded, but the trusted schedule is available "
+                "only in memory. A restart may require another successful Google "
+                f"refresh.{failure_notice} {verified}",
+            )
+        else:
+            self._set_cache_status("unavailable")
+            self._notice(
+                "calendar_cache",
+                "Persistent calendar cache is unavailable. The current in-memory "
+                f"schedule is reported separately.{failure_notice} {verified}",
+            )
+        persistence_state = (status, self.persistence_failure_code)
+        if persistence_state != self._last_logged_persistence_state:
+            if status == "memory_only":
+                LOGGER.warning(
+                    "Calendar cache persistence failed at %s; trusted schedule remains in memory",
+                    self.persistence_failure_code or "unclassified",
+                )
+            elif status == "failed":
+                LOGGER.warning(
+                    "Calendar cache validation or restoration failed at %s",
+                    self.persistence_failure_code or "unclassified",
+                )
+            self._last_logged_persistence_state = persistence_state
 
     @property
     def minute_poll_verified(self) -> bool:
@@ -1145,4 +1354,4 @@ class CalendarController(udi_interface.Node):
     def _notice(self, key: str, message: str) -> None:
         self.poly.Notices[key] = message
 
-    commands = {"REFRESH": refresh_now}
+    commands = {"REFRESH": refresh_now, "EVENTS": inspect_events}

@@ -1,8 +1,8 @@
 name: Package CalendarRules 0.4.11 from approved merge
 on:
-  push:
-    paths:
-      - .github/workflows/package-0.4.11.yml
+  # Historical package recipe retained for reproducibility. Run only by an
+  # explicit operator request; release branches and tags must not rebuild it.
+  # Manual dispatch remains available for operator-requested historical verification.
   workflow_dispatch:
 
 permissions:

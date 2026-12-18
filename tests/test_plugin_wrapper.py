@@ -112,7 +112,7 @@ def test_metadata_requests_owner_approved_iox_access():
     assert plugin["enableOAUTH2"] is True
     assert plugin["enableDiscovery"] is False
     assert plugin["shortPoll"] == 60
-    assert plugin["version"] == "0.4.15"
+    assert plugin["version"] == "0.4.17"
     assert "customParams" not in plugin
     assert "oauthParams" not in plugin
     assert "hardwareConfig" not in plugin
@@ -122,10 +122,10 @@ def test_runtime_and_plugin_metadata_versions_match():
     metadata = json.loads((PLUGIN / "eisy_google_calendar.iox_plugin.json").read_text())
     main_source = (PLUGIN / "main.py").read_text()
 
-    assert metadata["plugin"]["version"] == "0.4.15"
-    assert 'polyglot.start({"version": "0.4.15", "requestId": False})' in main_source
-    assert metadata["plugin"]["profileVersion"] == "3.0.0"
-    assert (PLUGIN / "profile/version.txt").read_text().strip() == "1.2.0"
+    assert metadata["plugin"]["version"] == "0.4.17"
+    assert 'polyglot.start({"version": "0.4.17", "requestId": False})' in main_source
+    assert metadata["plugin"]["profileVersion"] == "3.1.0"
+    assert (PLUGIN / "profile/version.txt").read_text().strip() == "1.3.0"
 
 
 def test_metadata_is_controller_only_with_refresh_command_and_no_children():
@@ -137,7 +137,10 @@ def test_metadata_is_controller_only_with_refresh_command_and_no_children():
         {"id": "ST", "editor": "bool", "name": "Online"}
     ]
     assert nodedef["commands"] == {
-        "accepts": [{"id": "REFRESH", "name": "Refresh Now"}],
+        "accepts": [
+            {"id": "REFRESH", "name": "Refresh Now"},
+            {"id": "EVENTS", "name": "Inspect Cached Events"},
+        ],
         "sends": [],
     }
 
@@ -807,7 +810,7 @@ def test_launcher_constructs_controller_before_start(monkeypatch):
 
     assert events == [
         ("controller", fake_poly),
-        ("start", {"version": "0.4.15", "requestId": False}),
+        ("start", {"version": "0.4.17", "requestId": False}),
         "ready",
         "updateProfile",
         "register_node",
@@ -1190,7 +1193,10 @@ def test_refresh_now_uses_supported_controller_command_and_sanitized_status(
     poly = FakePolyglot()
     bridge = RefreshBridge()
     probe = type(controller)(poly, oauth_bridge=bridge)
-    assert probe.commands == {"REFRESH": type(probe).refresh_now}
+    assert probe.commands == {
+        "REFRESH": type(probe).refresh_now,
+        "EVENTS": type(probe).inspect_events,
+    }
     assert probe.typedConfigurationHandler(typed_payload())
     probe._config_done()
     probe._start_event()
@@ -1272,6 +1278,106 @@ def test_native_status_drivers_follow_the_asynchronous_refresh_lifecycle(control
     assert probe.getDriver("GV3") == 2
     assert ("GV0", 2, True, False) in probe.driver_updates
     assert all(type(update[1]) is int for update in probe.driver_updates)
+
+
+def test_event_diagnostics_are_bounded_local_and_provider_id_free(controller):
+    class DiagnosticBridge:
+        def event_diagnostics(self, _configuration):
+            return SimpleNamespace(
+                status="available",
+                event_count=2,
+                fetched_at=datetime(2026, 12, 16, 18, 0, tzinfo=timezone.utc),
+                truncated=False,
+                events=(
+                    SimpleNamespace(
+                        calendar_source="Calendar 2",
+                        start=datetime(2026, 12, 17, 5, 0, tzinfo=timezone.utc),
+                        end=datetime(2026, 12, 17, 6, 0, tzinfo=timezone.utc),
+                        all_day=False,
+                        cancelled=False,
+                        duplicate_count=2,
+                        title=None,
+                    ),
+                ),
+            )
+
+    poly = FakePolyglot()
+    probe = type(controller)(poly, oauth_bridge=DiagnosticBridge())
+    assert probe.typedConfigurationHandler(typed_payload(show_event_titles="false"))
+
+    assert probe.inspect_events({"cmd": "EVENTS"}) is True
+    notices = str(poly.Notices)
+    assert "Current trusted memory contains 2 events" in notices
+    assert "Calendar 2" in notices
+    assert "duplicate group of 2" in notices
+    assert "PRIVATE" not in notices
+    assert "provider" not in notices.lower()
+
+
+def test_event_diagnostics_reject_unvalidated_bridge_output(controller):
+    class DiagnosticBridge:
+        def event_diagnostics(self, _configuration):
+            return SimpleNamespace(
+                status="available",
+                event_count=1,
+                fetched_at=datetime.now(timezone.utc),
+                truncated=False,
+                events=(SimpleNamespace(calendar_source="PRIVATE-CALENDAR"),),
+            )
+
+    poly = FakePolyglot()
+    probe = type(controller)(poly, oauth_bridge=DiagnosticBridge())
+    assert probe.typedConfigurationHandler(typed_payload())
+
+    assert probe.inspect_events() is False
+    assert poly.Notices["calendar_event_diagnostics"] == (
+        "In-memory event diagnostics could not be validated."
+    )
+    assert "PRIVATE-CALENDAR" not in str(poly.Notices)
+
+
+def test_persistence_health_is_reported_separately_from_google_and_memory(controller):
+    class MemoryOnlyBridge(FakePeriodicPreviewProbe):
+        def __init__(self):
+            super().__init__()
+            self.status = self._status_type.GRANT_RECEIVED
+
+        def schedule_tick(self, _config):
+            return SimpleNamespace(
+                status="ready",
+                refresh_succeeded=True,
+                last_successful_sync_at=datetime(
+                    2026, 12, 16, 18, 0, 0, tzinfo=timezone.utc
+                ),
+                schedule_trusted=True,
+                persistence_status="memory_only",
+                persistence_failure_code="managed_root_policy",
+                last_verified_persistent_save_at=datetime(
+                    2026, 11, 15, 3, 42, 7, tzinfo=timezone.utc
+                ),
+                events_checked=4,
+                active_variable_count=1,
+                total_variable_count=1,
+                write_status="noop",
+            )
+
+    poly = FakePolyglot()
+    probe = type(controller)(poly, oauth_bridge=MemoryOnlyBridge())
+    probe.register_node()
+    assert probe.typedConfigurationHandler(typed_payload())
+    probe._config_done()
+    probe._start_event()
+
+    assert probe.schedule_trusted is True
+    assert probe.persistence_status == "memory_only"
+    assert probe.cache_status == "unavailable"
+    assert probe.getDriver("GV1") == 0
+    assert "trusted in memory" in poly.Notices["google_auth"]
+    assert "only in memory" in poly.Notices["calendar_cache"]
+    assert "persistent-root validation" in poly.Notices["calendar_cache"]
+    assert "Nov 14, 2026, 10:42:07 PM EST" in poly.Notices["calendar_cache"]
+    assert "Dec 16, 2026, 1:00:00 PM EST" in poly.Notices["calendar_refresh"]
+    assert "PRIVATE" not in str(poly.Notices)
 
 
 def test_failed_status_driver_publication_is_retried_without_false_success(controller):
@@ -2280,10 +2386,12 @@ def test_slow_refresh_does_not_block_duplicate_poll_or_stop(controller):
         probe._config_done()
         probe._start_event()
         deadline = monotonic() + 1
-        while probe.cache_status != "trusted" and monotonic() < deadline:
+        while not probe.schedule_trusted and monotonic() < deadline:
             callbacks["POLL"]("shortPoll")
             sleep(0.01)
-        assert probe.cache_status == "trusted"
+        assert probe.schedule_trusted is True
+        assert probe.persistence_status == "not_configured"
+        assert probe.cache_status == "unavailable"
         assert len(fetch_calls) == 2
         assert maximum_active[0] == 1
     finally:
