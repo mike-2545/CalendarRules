@@ -1,6 +1,6 @@
 # CalendarRules 0.4.16 maintenance acceptance
 
-**Status:** development candidate for operator review. Do not deploy, merge or publish without explicit authorization.
+**Status:** historical acceptance record. Version 0.4.16 was accepted and commercially released, then superseded by v0.4.17's fresh-install provisioning correction.
 
 ## Scope
 
@@ -25,7 +25,13 @@ On December 16, 2026, a single disposable file was created on Ryehill under the 
 
 FreeBSD 14.5 exposes ACL triviality through `acl_get_fd_np(..., ACL_TYPE_NFS4)` and `acl_is_trivial_np()`. CalendarRules uses that native result rather than interpreting nonempty `getfacl` output; the standard mode-derived owner/group/everyone entries are not treated as expanded calendar-content access.
 
-## Required isolated acceptance
+## Completed outcome
+
+Ryehill native acceptance verified platform-managed inherited-group persistence, exact `0770/0770/0660` modes, native ACL validation, atomic replacement, independent Google/memory/cache health, sanitized cached-event inspection, scheduled ON/OFF behavior, same-slot update preservation and exact eisy-ui backup inclusion. The accepted archive was promoted commercially without changing SDK/OAuth, scheduling, IoX safety, pricing or plugin identity.
+
+Forced-offline restart recovery was not tested on native hardware because no supported plugin-specific network isolation mechanism was available. A controller-wide firewall or unrelated-plugin outage was not justified for this maintenance release.
+
+## Historical isolated-acceptance plan
 
 1. Preserve a checksum-verified pre-update cache export and known-good rollback package.
 2. Confirm the installed service account, `persist` owner/group/modes and trivial ACL baseline without changing them manually.
@@ -35,4 +41,4 @@ FreeBSD 14.5 exposes ACL triviality through `acl_get_fd_np(..., ACL_TYPE_NFS4)` 
 6. Create an eisy-ui backup, inspect the skipped-file report and independently prove the CalendarRules cache is present in the archive. Backup completion alone is insufficient.
 7. Restore only on a disposable controller or slot and confirm configuration, OAuth integration and cache integrity without touching production equipment.
 
-Production promotion requires operator review of local regression, deterministic packaging and the isolated acceptance evidence above.
+This plan was completed under operator control before promotion, except for the explicitly documented forced-offline restart scenario.

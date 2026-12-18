@@ -2,7 +2,9 @@
 
 CalendarRules connects **Google Calendar events to existing IoX type-2 state variables**. It does not create state variables, control equipment, or edit Google Calendar events. Your own ISY programs decide what a variable means.
 
-> **Commercial availability — v0.4.14.** CalendarRules is available from the Universal Devices eisy-ui Plugin Store as either a free 30-day Standard trial or a $20 Standard perpetual license. The perpetual license is a one-time purchase; no subscription is required. Both options use v0.4.14. Commercial availability does not mean that all operational validation is complete. Test with a dedicated, unused state variable; do not begin with life-safety or production equipment. Full restore, complete ON/OFF lifecycle, private-cache backup inclusion and long-term OAuth token tests are still pending.
+> **Commercial availability — v0.4.17.** CalendarRules is available from the Universal Devices eisy-ui Plugin Store as either a free 30-day Standard trial or a $20 Standard perpetual license. The perpetual license is a one-time purchase; no subscription is required. Both options use v0.4.17. Test with a dedicated, unused state variable; do not begin with life-safety or production equipment.
+
+Version 0.4.17 corrects a fresh-install problem in which Google synchronization and in-memory scheduling could succeed before the protected persistent-cache directory existed. The plugin now provisions that immediate directory securely and verifies its native ownership, inherited group, modes, ACL and path identity before saving. It does not relax cache integrity or scheduling safety checks.
 
 ## Before you begin
 
@@ -23,7 +25,7 @@ You need:
    - **Free 30-day trial**
    - **$20 perpetual license** — one-time purchase; no subscription
 
-   Both options install CalendarRules v0.4.14.
+   Both options install CalendarRules v0.4.17.
 3. Install the plugin in an available slot. On a first installation, no calendars or enabled rules should yet be configured.
 4. Open **Local Plugins → CalendarRules** and check **Overview**.
 
@@ -101,8 +103,9 @@ See [ISY program examples](isy-program-examples.md) and the [field reference](co
 ## 7. Verify persistence and backups
 
 - Save your configuration, refresh the browser, and confirm it persists. Recheck after a deliberate plugin restart only when safe.
-- Before upgrading, create an eisy-ui backup **and inspect any skipped-file list**. UD confirmed newer eisy-ui may complete while skipping unreadable plugin files. The Barn previously encountered HTTP 500 / `EACCES` at the private cache directory, and subsequently completed a backup after upgrading to eisy-ui 1.4.11 / IoX 6.1.2_16 / UDX 5.3.0_4. We have **not yet confirmed archive inclusion of all private cache files**. See [Troubleshooting](troubleshooting.md) and [Issue #17](https://github.com/mike-2545/CalendarRules/issues/17).
-- On our tested eisy-ui installation, the existing plugin's **Reinstall** action fetched the newer available version in the same slot, preserving Google authorization, rules, and cache. Verify backup contents and any skipped-file report first. Do **not** delete the plugin or use the separate publisher **Install** button to attempt an in-place update.
+- Before upgrading, create an eisy-ui backup and inspect any skipped-file list. Newer eisy-ui can complete while reporting files it could not include, so completion alone is not proof that every plugin file was archived.
+- Native v0.4.16/v0.4.17 acceptance verified the platform-managed `0770/0660` cache policy and proved exact CalendarRules cache inclusion by comparing the archived and live SHA-256 values. This demonstrates compatibility on the tested platform; continue checking your own skipped-file report. See [Troubleshooting](troubleshooting.md) and [Issue #17](https://github.com/mike-2545/CalendarRules/issues/17).
+- On tested eisy-ui installations, the existing plugin's supported same-slot reinstall retained Google authorization, rules and the protected persistence tree. Use the customer-facing update/reinstall workflow offered for the installed plugin; do not delete the plugin or manually replace its files.
 
 ## Help and privacy
 
@@ -113,4 +116,4 @@ See [ISY program examples](isy-program-examples.md) and the [field reference](co
 - [Privacy policy](https://calendarrules.org/privacy/)
 - [Report a bug or ask a question](https://github.com/mike-2545/CalendarRules/issues) — omit private calendar titles, tokens, passwords, and sensitive logs.
 
-**Historical Beta validation (November 15, 2026):** v0.4.14 was installed on the Barn eisy and later showed trusted calendar evaluation, an open write gate, and IoX state write/readback verification; the available evidence did not establish that a write occurred on the first scheduler callback. The v0.4.13 test verified the newly added configuration help icons. During the earlier v0.4.12 live test, Google OAuth/configuration/cache survived an in-place **Reinstall** upgrade; the node reported Connected, schedule evaluation and type-2 write/readback succeeded, an intentionally invalid +120-minute start offset failed closed, and changing back to -120 restored trusted scheduling. A Barn system backup completed, but the private cache's inclusion has not been established; [issue #17](https://github.com/mike-2545/CalendarRules/issues/17) remains open. A full restore, complete event ON→OFF lifecycle, missed-poll live recovery, token longevity and public OAuth verification remain unverified. See the [changelog](../CHANGELOG.md) for the preserved version-by-version record.
+**Release acceptance (December 2026):** Native testing verified scheduled ON/OFF transitions, secure fresh-cache provisioning, exact package integrity, same-slot reinstall, rollback compatibility and exact cache inclusion in an eisy-ui backup. Forced-offline restart recovery, a complete system-backup restore, long-lived OAuth token behavior, public OAuth review and the ordinary customer update notification/installation path remain unverified. See the [changelog](../CHANGELOG.md) for the preserved version-by-version record.

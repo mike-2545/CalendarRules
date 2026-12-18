@@ -1,6 +1,6 @@
 # CalendarRules 0.4.15 maintenance acceptance
 
-**Status:** candidate for operator review. Do not merge, deploy or publish until explicitly authorized.
+**Status:** historical acceptance record. Version 0.4.15 was accepted, released and later superseded by the persistence maintenance releases.
 
 ## Scope
 
@@ -30,4 +30,8 @@ This maintenance release addresses only the customer-reported `udi_interface` 3.
 5. Reinstall over v0.4.14 and confirm authorization, configuration and trusted cache persistence without changing plugin identity.
 6. In a synthetic or disposable environment, verify an unsupported version and modified OAuth source remain blocked with the compatibility notice and no Google, scheduling or IoX activity.
 
-Production promotion requires separate operator authorization after these results are reviewed.
+This plan was completed under operator control before promotion.
+
+## Completed outcome
+
+Ryehill native acceptance verified SDK 3.4.10, the approved OAuth source, exact installed-package integrity, preserved configuration and Google authorization, trusted synchronization, scheduled ON/OFF transitions, write/readback, restart persistence and same-slot update behavior. Unsupported, missing, modified and symlinked SDK-source cases remained covered by fail-closed regression tests. Issue #17 remained intentionally separate for v0.4.16.
