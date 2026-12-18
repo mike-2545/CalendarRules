@@ -14,7 +14,9 @@
 
 **Customer impact:** A fresh native installation can now create its missing protected `persist` directory and save the trusted calendar cache. Earlier v0.4.16 fresh installations could synchronize Google and schedule correctly in memory while reporting the persistent cache as unavailable.
 
-**Native acceptance:** Barn fresh-install provisioning, inherited ownership/group, `0770/0770/0660` modes, native NFSv4 ACL validation, three complete 14-check verifier runs, all 37 installed package hashes, same-slot reinstall, exact eisy-ui backup inclusion, a scheduled ON/OFF cycle using an isolated test variable, and rollback to v0.4.16 Standard were verified. Configuration, OAuth authorization, NSID and scheduling safeguards were preserved. Forced-offline restart recovery and the ordinary customer update-notification path were not tested and must not be inferred from this acceptance.
+**Native acceptance:** Barn fresh-install provisioning, inherited ownership/group, `0770/0770/0660` modes, native NFSv4 ACL validation, three complete 14-check verifier runs, all 37 installed package hashes, same-slot reinstall, exact eisy-ui backup inclusion, a scheduled ON/OFF cycle using an isolated test variable, and rollback to v0.4.16 Standard were verified. Configuration, OAuth authorization, NSID and scheduling safeguards were preserved. Forced-offline restart recovery was not tested and must not be inferred from this acceptance.
+
+**Commercial update acceptance:** A normal Barn customer installation running v0.4.16 Standard Perpetual received the native v0.4.17 Update badge and completed **Update to 0.4.17** on December 17, 2026. The perpetual entitlement, configuration and authorization were retained; Google evaluation, IoX readability, the write gate and a verified persistent save all recovered without restart, reinstall or reauthentication. eisy-ui displayed an HTTP 504 during the update even though installation completed successfully. This recurring warning is recorded separately; its cause remains unconfirmed.
 
 **Release artifact:** `CalendarRules-0.4.17.zip`, SHA-256 `d21477f2e3f68a29c00b8e7930cc3174783eb5ae99f1d94ef078e870ba0113ca`.
 

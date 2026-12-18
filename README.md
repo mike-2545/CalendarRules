@@ -34,7 +34,9 @@ CalendarRules reads selected Google Calendars, matches event **titles or locatio
 
 Native FreeBSD acceptance verified fresh persistent-directory provisioning, inherited ownership/group, group-private modes, native ACLs, cache integrity, all 37 installed package entries, same-slot reinstall, scheduled ON/OFF behavior, rollback compatibility and exact CalendarRules cache inclusion in an eisy-ui backup. Google synchronization, trusted in-memory scheduling and persistent-cache health are reported independently. See the [changelog](CHANGELOG.md) and [v0.4.17 acceptance record](docs/release-0.4.17-acceptance.md).
 
-**Still pending:** forced-offline restart recovery on native hardware, a complete system-backup restore exercise, long-lived OAuth token behavior, public Google OAuth review, and verification of the ordinary customer update notification/installation path. Earlier installer and platform history remains preserved in the changelog. Operators should still inspect backup skipped-file reporting and verify important plugin data rather than treating backup completion alone as proof of inclusion.
+A normal customer-facing update from v0.4.16 Standard Perpetual to v0.4.17 also passed with configuration, authorization, license and verified persistence retained. eisy-ui displayed an HTTP 504 while the update nevertheless completed; its cause remains unconfirmed. Check installed status before retrying an update after such a warning.
+
+**Still pending:** forced-offline restart recovery on native hardware, a complete system-backup restore exercise, long-lived OAuth token behavior and public Google OAuth review. Earlier installer and platform history remains preserved in the changelog. Operators should still inspect backup skipped-file reporting and verify important plugin data rather than treating backup completion alone as proof of inclusion.
 
 ## License
 

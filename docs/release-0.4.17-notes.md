@@ -18,6 +18,7 @@ Version 0.4.17 can securely provision that missing immediate directory after val
 - A scheduled ON/OFF cycle using an isolated test variable passed.
 - Exact CalendarRules cache inclusion in an eisy-ui backup was verified by SHA-256 comparison.
 - Native rollback to v0.4.16 Standard retained a trusted persistent cache and completed another verified save.
+- The ordinary customer Update badge and **Update to 0.4.17** path passed from v0.4.16 Standard Perpetual, retaining the license, configuration, authorization and verified persistence.
 
 ## Availability
 
@@ -32,7 +33,7 @@ The existing CalendarRules NSID is unchanged.
 
 - Forced-offline restart recovery was not tested on native hardware.
 - A complete system-backup restore was not performed.
-- The ordinary customer update notification and customer-facing update installation path remained pending when commercial availability was confirmed.
+- eisy-ui displayed an HTTP 504 during the successful ordinary update. The plugin installed and started without retry, restart, reinstall or reauthentication; the warning's cause remains unconfirmed.
 
 ## Accepted artifact
 

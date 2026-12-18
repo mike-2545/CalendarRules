@@ -36,6 +36,6 @@ CalendarRules does not silently migrate an already-valid legacy `0700/0600` tree
 - Forced-offline restart recovery was not tested on native hardware because no supported plugin-specific network-isolation mechanism was available.
 - A complete eisy-ui system-backup restore was not performed.
 - The transient cache-restoration notice was not independently captured before the immediate Google refresh during reinstall.
-- The ordinary customer update notification and customer-facing update installation path remained pending at commercial availability.
+- The ordinary customer update notification and installation path subsequently passed from v0.4.16 Standard Perpetual to v0.4.17. eisy-ui displayed an HTTP 504 even though the update completed successfully; its cause remains unconfirmed.
 
 Subject to operator review, the permission-policy, operator-communication, fresh-install provisioning and native backup-inclusion objectives of issue #17 are satisfied by CalendarRules v0.4.17. The limitations above should remain documented rather than inferred as passed.

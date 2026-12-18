@@ -1,6 +1,6 @@
 # CalendarRules 0.4.17 fresh-install persistence acceptance
 
-**Status:** native acceptance completed and commercial Standard availability confirmed on December 17, 2026. The ordinary customer update notification/installation path remains pending.
+**Status:** native acceptance, commercial Standard availability and the ordinary customer update notification/installation path were completed on December 17, 2026.
 
 ## Barn native acceptance record — December 17, 2026
 
@@ -18,7 +18,17 @@
 ### Observed limitations
 
 - The transient startup notice stating that the trusted schedule was restored from persistent cache was not independently observed during same-slot reinstall. Do not claim that notice as captured or treat forced-offline restart recovery as tested.
-- The ordinary customer update notification and customer-facing update installation path were not tested before commercial availability was confirmed.
+- eisy-ui displayed an HTTP 504 during the later ordinary commercial update even though installation completed successfully. The warning was dismissed only after installed state was confirmed; its cause remains unconfirmed.
+
+### Completed ordinary commercial update acceptance
+
+- The native Update badge appeared naturally on the Barn v0.4.16 Standard Perpetual installation and advertised v0.4.17.
+- The operator used **Update to 0.4.17**; no developer purchase option, reinstall or manual filesystem action was used.
+- An HTTP 504 appeared during the request, but the plugin installed and started successfully at 9:27:13 PM EST on December 17, 2026. The operator dismissed the warning without restarting, reinstalling or reauthenticating.
+- Version 0.4.17 and the Standard perpetual entitlement were retained together with the existing configuration and Google authorization.
+- The refreshed schedule evaluated 214 events and reported 14 upcoming rule matches without exposing event contents.
+- The dedicated IoX test variable remained readable, the write gate opened, and the persistent cache was saved and verified at 9:27:15 PM EST.
+- This establishes the ordinary customer update-notification and native update path. It does not establish the cause of the HTTP 504 or forced-offline restart recovery.
 
 ### Completed native integrity, reinstall and backup acceptance
 
